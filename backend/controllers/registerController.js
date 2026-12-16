@@ -12,7 +12,7 @@ const register = async (req, res) => {
     }
 
     // Check if user already exists
-    const existingUser = await User.findOne({ where: { email } });
+    const existingUser = await User.findOne({ email });
     if (existingUser) {
       return res.status(409).json({ message: "User email already exists" });
     }
@@ -22,13 +22,12 @@ const register = async (req, res) => {
 
     // Create new user
     const newUser = await User.create({
-      googleId: null,
       username,
       email,
       password: hashedPassword,
       image: null,
     });
-    await newUser.save()
+
     const token = generateToken(newUser);
 
     // Set token as HTTP-only cookie
@@ -38,12 +37,19 @@ const register = async (req, res) => {
       maxAge: 7 * 24 * 60 * 60 * 1000,
       sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax'
 
-    })
-
+    });
 
     console.log("User Registered successful");
-    
-    res.json({ message: "Login successful", token });
+
+    return res.status(201).json({
+      message: "Registration successful",
+      token,
+      user: {
+        id: newUser._id,
+        name: newUser.username,
+        email: newUser.email,
+      },
+    });
 
 
 

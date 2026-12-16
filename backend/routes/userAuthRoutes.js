@@ -7,6 +7,7 @@ const { login } = require('../controllers/loginController')
 
 
 const generateToken = require('../utlis/jwt');
+const { getTokenFromRequest } = require('../utlis/jwt');
 
 const router = express.Router();
 
@@ -44,8 +45,7 @@ router.get('/login/google/callback',
 
 // Route to check authentication and return user details
 router.get('/', (req, res) => {
-    const token = req.cookies.token; // Ensure cookie-parser is used
-    console.log("token", token)
+    const token = getTokenFromRequest(req);
 
     if (!token) {
         return res.status(401).json({ message: 'Unauthorized' });
@@ -53,7 +53,7 @@ router.get('/', (req, res) => {
 
     try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        res.json({ user: decoded });
+        res.json({ user: decoded, token });
     } catch (err) {
         res.status(401).json({ message: 'Invalid token' });
     }

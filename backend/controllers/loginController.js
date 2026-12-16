@@ -16,10 +16,20 @@ const login = async (req, res) => {
         res.cookie('token', token, {
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production', // Secure only in production
-            maxAge: 7 * 24 * 60 * 60 * 1000 ,
+            maxAge: 7 * 24 * 60 * 60 * 1000,
             sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax'
 
-        })
+        });
+
+        return res.status(200).json({
+            message: "Login successful",
+            token,
+            user: {
+                id: user._id,
+                name: user.username,
+                email: user.email,
+            },
+        });
 
     } catch (error) {
         res.status(500).json({ message: "Internal Server Error" });
