@@ -1,11 +1,13 @@
-﻿import React from "react";
+import React from "react";
 import { NavigationContainer, DarkTheme } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { ActivityIndicator, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthProvider, useAuth } from "./src/context/AuthContext";
 import { PlayerProvider } from "./src/context/PlayerContext";
 import LoginScreen from "./src/screens/LoginScreen";
 import RegisterScreen from "./src/screens/RegisterScreen";
+import DashboardScreen from "./src/screens/DashboardScreen";
 import SearchScreen from "./src/screens/SearchScreen";
 import PlaylistScreen from "./src/screens/PlaylistScreen";
 import NowPlayingScreen from "./src/screens/NowPlayingScreen";
@@ -32,6 +34,7 @@ function RootNavigator() {
     <Stack.Navigator screenOptions={{ headerStyle: { backgroundColor: "#111" }, headerTintColor: "#fff", contentStyle: { backgroundColor: "#0b0b0b" } }}>
       {user ? (
         <>
+          <Stack.Screen name="Dashboard" component={DashboardScreen} options={{ headerShown: false }} />
           <Stack.Screen name="Search" component={SearchScreen} options={{ headerShown: false }} />
           <Stack.Screen name="Playlist" component={PlaylistScreen} options={({ route }) => ({ title: route.params?.name || "Playlist" })} />
           <Stack.Screen name="NowPlaying" component={NowPlayingScreen} options={{ title: "Now Playing" }} />
@@ -48,12 +51,14 @@ function RootNavigator() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <PlayerProvider>
-        <NavigationContainer theme={navTheme}>
-          <RootNavigator />
-        </NavigationContainer>
-      </PlayerProvider>
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <PlayerProvider>
+          <NavigationContainer theme={navTheme}>
+            <RootNavigator />
+          </NavigationContainer>
+        </PlayerProvider>
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }

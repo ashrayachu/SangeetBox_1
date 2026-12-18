@@ -1,4 +1,4 @@
-﻿import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -8,14 +8,14 @@ import {
   Image,
   StyleSheet,
   ActivityIndicator,
-  SafeAreaView,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import client from "../api/client";
 import { usePlayer } from "../context/PlayerContext";
 import { useAuth } from "../context/AuthContext";
 import MiniPlayer from "../components/MiniPlayer";
 
-export default function SearchScreen({ navigation }) {
+export default function SearchScreen({ navigation, route }) {
   const [query, setQuery] = useState("");
   const [tracks, setTracks] = useState([]);
   const [playlists, setPlaylists] = useState([]);
@@ -24,9 +24,10 @@ export default function SearchScreen({ navigation }) {
   const { playTrack } = usePlayer();
   const { logout, user } = useAuth();
 
-  const onSearch = async () => {
-    const q = query.trim();
+  const onSearch = async (searchTerm = query) => {
+    const q = searchTerm.trim();
     if (!q) return;
+    setQuery(q);
     setLoading(true);
     setError(null);
     try {
@@ -40,6 +41,14 @@ export default function SearchScreen({ navigation }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const initialQuery = route.params?.initialQuery;
+    if (initialQuery) {
+      onSearch(initialQuery);
+      navigation.setParams({ initialQuery: undefined });
+    }
+  }, [route.params?.initialQuery]);
 
   const onPlayTrack = (item, index) => {
     const queueItems = tracks.map((t) => ({
@@ -94,9 +103,14 @@ export default function SearchScreen({ navigation }) {
           <Text style={styles.heading}>Search</Text>
           <Text style={styles.userText}>{user?.name || user?.email || ""}</Text>
         </View>
-        <TouchableOpacity onPress={logout}>
-          <Text style={styles.logout}>Logout</Text>
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          <TouchableOpacity onPress={() => navigation.navigate("Dashboard")}>
+            <Text style={styles.homeLink}>Home</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={logout}>
+            <Text style={styles.logout}>Logout</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <View style={styles.searchRow}>
@@ -145,6 +159,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, marginTop: 8 },
   heading: { color: "#fff", fontSize: 28, fontWeight: "700" },
   userText: { color: "#aaa", marginTop: 2, fontSize: 12 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 16 },
+  homeLink: { color: "#1db954", fontWeight: "700" },
   logout: { color: "#ff6b6b", fontWeight: "600" },
   searchRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
   input: {
@@ -169,3 +185,5 @@ const styles = StyleSheet.create({
   error: { color: "#ff6b6b", marginTop: 8 },
   empty: { color: "#777", textAlign: "center", marginTop: 40 },
 });
+
+

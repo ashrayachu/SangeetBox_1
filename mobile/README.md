@@ -1,4 +1,4 @@
-﻿# Rianz Karaoke Mobile (React Native / Expo)
+# Rianz Karaoke Mobile (React Native / Expo)
 
 New mobile frontend using the existing backend in `../backend`.
 
@@ -30,5 +30,6 @@ New mobile frontend using the existing backend in `../backend`.
 
 ## Notes
 - Auth uses Bearer token stored in AsyncStorage (mobile-friendly). Web cookie auth still works.
-- Audio playback uses `expo-av` and the `url` returned by `/api/play`.
+- Audio playback uses `expo-audio` and the `url` returned by `/api/play`.
 - If playback fails on a real device, confirm the backend is reachable from the phone and `API_URL` uses your LAN IP (not localhost).
+

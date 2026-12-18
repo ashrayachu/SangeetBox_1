@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useState } from "react";
-import { View, Text, FlatList, Image, TouchableOpacity, StyleSheet, ActivityIndicator, SafeAreaView } from "react-native";
+import { View, Text, FlatList, Image, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import client from "../api/client";
 import { usePlayer } from "../context/PlayerContext";
 import MiniPlayer from "../components/MiniPlayer";
@@ -62,7 +63,7 @@ export default function PlaylistScreen({ route, navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
       <View style={styles.header}>
         {image ? <Image source={{ uri: image }} style={styles.headerArt} /> : <View style={[styles.headerArt, styles.artPlaceholder]} />}
         <View style={{ flex: 1, marginLeft: 12 }}>

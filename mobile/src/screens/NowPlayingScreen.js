@@ -1,5 +1,6 @@
 ﻿import React from "react";
-import { View, Text, Image, TouchableOpacity, StyleSheet, SafeAreaView } from "react-native";
+import { View, Text, Image, TouchableOpacity, StyleSheet } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { usePlayer } from "../context/PlayerContext";
 
 function formatTime(ms) {
@@ -14,7 +15,7 @@ export default function NowPlayingScreen() {
 
   if (!currentSong) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
         <Text style={styles.empty}>No song playing</Text>
       </SafeAreaView>
     );
@@ -31,7 +32,7 @@ export default function NowPlayingScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
       <View style={styles.card}>
         {image ? <Image source={{ uri: image }} style={styles.art} /> : <View style={[styles.art, styles.artPlaceholder]} />}
         <Text style={styles.title} numberOfLines={2}>{title}</Text>

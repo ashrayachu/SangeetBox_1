@@ -1,11 +1,12 @@
-﻿import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Audio } from "expo-av";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import client from "../api/client";
 
 const PlayerContext = createContext(null);
 
 export function PlayerProvider({ children }) {
-  const soundRef = useRef(null);
+  const player = useAudioPlayer(null, { updateInterval: 500 });
+  const status = useAudioPlayerStatus(player);
   const [currentSong, setCurrentSong] = useState(null); // { url, songDetails, songId, name }
   const [queue, setQueue] = useState([]); // items with { songId, songUrl, title, image, artist }
   const [currentIndex, setCurrentIndex] = useState(-1);
@@ -16,48 +17,25 @@ export function PlayerProvider({ children }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    Audio.setAudioModeAsync({
-      allowsRecordingIOS: false,
-      staysActiveInBackground: false,
-      playsInSilentModeIOS: true,
-      shouldDuckAndroid: true,
-      playThroughEarpieceAndroid: false,
+    setAudioModeAsync({
+      allowsRecording: false,
+      shouldPlayInBackground: false,
+      playsInSilentMode: true,
+      interruptionMode: "duckOthers",
     }).catch(() => {});
-    return () => {
-      if (soundRef.current) {
-        soundRef.current.unloadAsync().catch(() => {});
-      }
-    };
   }, []);
 
-  const onStatus = (status) => {
-    if (!status.isLoaded) return;
-    setIsPlaying(status.isPlaying);
-    setPositionMs(status.positionMillis || 0);
-    setDurationMs(status.durationMillis || 0);
-    if (status.didJustFinish) {
-      setIsPlaying(false);
-      // auto-next handled by caller via ref/state check is tricky; keep simple
-    }
-  };
-
-  const unloadCurrent = async () => {
-    if (soundRef.current) {
-      try {
-        await soundRef.current.unloadAsync();
-      } catch (e) {}
-      soundRef.current = null;
-    }
-  };
+  useEffect(() => {
+    setIsPlaying(status.playing);
+    setPositionMs((status.currentTime || 0) * 1000);
+    setDurationMs((status.duration || 0) * 1000);
+    if (status.error) setError(status.error);
+    if (status.didJustFinish) setIsPlaying(false);
+  }, [status.playing, status.currentTime, status.duration, status.error, status.didJustFinish]);
 
   const loadAndPlayUrl = async (url) => {
-    await unloadCurrent();
-    const { sound } = await Audio.Sound.createAsync(
-      { uri: url },
-      { shouldPlay: true },
-      onStatus
-    );
-    soundRef.current = sound;
+    player.replace({ uri: url });
+    player.play();
   };
 
   const playTrack = async ({ songId, songUrl, queueItems = null, index = -1 }) => {
@@ -85,19 +63,15 @@ export function PlayerProvider({ children }) {
   };
 
   const togglePlayPause = async () => {
-    const sound = soundRef.current;
-    if (!sound) return;
-    const status = await sound.getStatusAsync();
     if (!status.isLoaded) return;
-    if (status.isPlaying) await sound.pauseAsync();
-    else await sound.playAsync();
+    if (status.playing) player.pause();
+    else player.play();
   };
 
   const seekTo = async (ms) => {
-    const sound = soundRef.current;
-    if (!sound) return;
+    if (!status.isLoaded) return;
     try {
-      await sound.setPositionAsync(ms);
+      await player.seekTo(ms / 1000);
     } catch (e) {}
   };
 

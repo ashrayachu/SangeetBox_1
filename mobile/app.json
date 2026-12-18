@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Rianz Karaoke",
+    "name": "Shruthi",
     "slug": "rianz-karaoke",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -11,18 +11,21 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.anonymous.mobile"
+      "package": "com.ashray.rianzkaraoke"
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "plugins": [
-      "expo-av"
-    ]
+    "extra": {
+      "eas": {
+        "projectId": "2adf64fe-7dfe-4d66-ba5f-da94b931b8f5"
+      }
+    },
+    "owner": "ashray_3738"
   }
 }
