@@ -1,9 +1,12 @@
 ﻿import React from "react";
 import { View, Text, Image, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
 import { usePlayer } from "../context/PlayerContext";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function MiniPlayer({ navigation }) {
   const { currentSong, isPlaying, isLoading, togglePlayPause } = usePlayer();
+  // Absolutely positioned views ignore the SafeAreaView padding, so add the bottom inset here.
+  const insets = useSafeAreaInsets();
   if (!currentSong) return null;
 
   const title = currentSong?.songDetails?.name || currentSong?.name || "Unknown";
@@ -11,7 +14,7 @@ export default function MiniPlayer({ navigation }) {
   const image = currentSong?.songDetails?.album?.images?.[0]?.url;
 
   return (
-    <TouchableOpacity style={styles.container} activeOpacity={0.9} onPress={() => navigation.navigate("NowPlaying")}>
+    <TouchableOpacity style={[styles.container, { bottom: 16 + insets.bottom }]} activeOpacity={0.9} onPress={() => navigation.navigate("NowPlaying")}>
       {image ? <Image source={{ uri: image }} style={styles.art} /> : <View style={[styles.art, styles.artPlaceholder]} />}
       <View style={styles.meta}>
         <Text style={styles.title} numberOfLines={1}>{title}</Text>

@@ -1,6 +1,11 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import client from "../api/client";
+
+// Expo Go doesn't include the app's background audio service, so lock screen
+// controls can't start there. They work in the APK and in development builds.
+const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
 const PlayerContext = createContext(null);
 
@@ -8,37 +13,78 @@ export function PlayerProvider({ children }) {
   const player = useAudioPlayer(null, { updateInterval: 500 });
   const status = useAudioPlayerStatus(player);
   const [currentSong, setCurrentSong] = useState(null); // { url, songDetails, songId, name }
-  const [queue, setQueue] = useState([]); // items with { songId, songUrl, title, image, artist }
+  const [queue, setQueue] = useState([]); // items with { songId, songUrl, title, image, artist, url?, songDetails? }
   const [currentIndex, setCurrentIndex] = useState(-1);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [positionMs, setPositionMs] = useState(0);
-  const [durationMs, setDurationMs] = useState(0);
-  const [error, setError] = useState(null);
+  const [appError, setError] = useState(null);
+  const lockScreenActiveRef = useRef(false);
+
+  // Read playback values straight from the player status instead of copying them
+  // into extra state in an effect (that doubled every render and could loop).
+  const isPlaying = !!status.playing;
+  const positionMs = (status.currentTime || 0) * 1000;
+  const durationMs = (status.duration || 0) * 1000;
+  const error = appError || status.error || null;
 
   useEffect(() => {
     setAudioModeAsync({
       allowsRecording: false,
-      shouldPlayInBackground: false,
+      shouldPlayInBackground: true,
       playsInSilentMode: true,
-      interruptionMode: "duckOthers",
+      // Lock screen controls need exclusive audio focus.
+      interruptionMode: "doNotMix",
     }).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    setIsPlaying(status.playing);
-    setPositionMs((status.currentTime || 0) * 1000);
-    setDurationMs((status.duration || 0) * 1000);
-    if (status.error) setError(status.error);
-    if (status.didJustFinish) setIsPlaying(false);
-  }, [status.playing, status.currentTime, status.duration, status.error, status.didJustFinish]);
-
-  const loadAndPlayUrl = async (url) => {
+  const loadAndPlayUrl = async (url, data) => {
     player.replace({ uri: url });
     player.play();
+    // Show the song in the notification / lock screen. On Android this also keeps
+    // playback running in the background (otherwise the OS stops it after ~3 minutes).
+    if (isExpoGo) return;
+    const details = data?.songDetails || {};
+    const metadata = {
+      title: details.name || data?.name || "Unknown song",
+      artist: (details.artists || []).map((a) => a.name).filter(Boolean).join(", "),
+      albumTitle: details.album?.name,
+      artworkUrl: details.album?.images?.[0]?.url,
+    };
+    try {
+      if (lockScreenActiveRef.current) {
+        player.updateLockScreenMetadata(metadata);
+      } else {
+        player.setActiveForLockScreen(true, metadata);
+        lockScreenActiveRef.current = true;
+      }
+    } catch (e) {}
   };
 
-  const playTrack = async ({ songId, songUrl, queueItems = null, index = -1 }) => {
+  // Songs already resolved through /api/play this session (including prefetched ones),
+  // keyed by songId, so playing them again needs no network round trip.
+  const resolvedRef = useRef(new Map());
+  // Increases on every play request, so a slow response for an older tap can't
+  // replace a song the user picked after it.
+  const playRequestRef = useRef(0);
+
+  const resolveSong = async ({ songId, songUrl }) => {
+    const cached = resolvedRef.current.get(songId);
+    // Cloudinary URLs are permanent; a song not yet on Cloudinary gets a temporary
+    // source URL, so that one is only reused for a while.
+    if (cached && (cached.data.cloudinary || Date.now() - cached.at < 20 * 60 * 1000)) {
+      return cached.data;
+    }
+    // First play of a new song can take a while on the server, so allow longer than the default.
+    const res = await client.post("/api/play", { songId, songUrl }, { timeout: 120000 });
+    const data = res.data;
+    if (!data?.url) throw new Error("No audio URL returned");
+    resolvedRef.current.set(songId, { data, at: Date.now() });
+    return data;
+  };
+
+  // `url` / `songDetails` / `title` are optional: when the caller already knows the
+  // audio URL (library songs have their Cloudinary URL), the server isn't asked at all.
+  const playTrack = async ({ songId, songUrl, url, songDetails, title, queueItems = null, index = -1 }) => {
+    const requestId = ++playRequestRef.current;
     setError(null);
     setIsLoading(true);
     try {
@@ -46,21 +92,37 @@ export function PlayerProvider({ children }) {
         setQueue(queueItems);
         setCurrentIndex(index);
       }
-      const res = await client.post("/api/play", { songId, songUrl });
-      const data = res.data;
+      const data = url
+        ? { songId, url, songDetails: songDetails || {}, name: title || songDetails?.name }
+        : await resolveSong({ songId, songUrl });
+      if (requestId !== playRequestRef.current) return;
       setCurrentSong(data);
-      if (data?.url) {
-        await loadAndPlayUrl(data.url);
-      } else {
-        throw new Error("No audio URL returned");
-      }
+      await loadAndPlayUrl(data.url, data);
     } catch (e) {
+      if (requestId !== playRequestRef.current) return;
       const msg = e?.response?.data?.error || e?.response?.data?.message || e?.message || "Failed to play song";
       setError(msg);
     } finally {
-      setIsLoading(false);
+      if (requestId === playRequestRef.current) setIsLoading(false);
     }
   };
+
+  const playQueueItem = (item) =>
+    playTrack({
+      songId: item.songId,
+      songUrl: item.songUrl,
+      url: item.url,
+      songDetails: item.songDetails,
+      title: item.title,
+    });
+
+  // Prefetch: while a song plays, resolve the next one in the queue so auto-play
+  // (and the Next button) can start it without waiting for the server.
+  useEffect(() => {
+    const next = queue[currentIndex + 1];
+    if (!next || next.url || !next.songId || resolvedRef.current.has(next.songId)) return;
+    resolveSong({ songId: next.songId, songUrl: next.songUrl }).catch(() => {});
+  }, [queue, currentIndex]);
 
   const togglePlayPause = async () => {
     if (!status.isLoaded) return;
@@ -80,7 +142,7 @@ export function PlayerProvider({ children }) {
     const nextIndex = currentIndex + 1;
     const item = queue[nextIndex];
     setCurrentIndex(nextIndex);
-    await playTrack({ songId: item.songId, songUrl: item.songUrl });
+    await playQueueItem(item);
   };
 
   const playPrev = async () => {
@@ -88,8 +150,24 @@ export function PlayerProvider({ children }) {
     const prevIndex = currentIndex - 1;
     const item = queue[prevIndex];
     setCurrentIndex(prevIndex);
-    await playTrack({ songId: item.songId, songUrl: item.songUrl });
+    await playQueueItem(item);
   };
+
+  // Auto-play: when a song finishes, start the next one in the queue.
+  // The ref makes sure one "finished" event only advances once.
+  const finishHandledRef = useRef(false);
+  useEffect(() => {
+    if (status.playing) {
+      finishHandledRef.current = false;
+      return;
+    }
+    const reachedEnd =
+      status.isLoaded && status.duration > 0 && status.currentTime >= status.duration - 0.5;
+    if ((status.didJustFinish || reachedEnd) && !finishHandledRef.current) {
+      finishHandledRef.current = true;
+      playNext();
+    }
+  }, [status.didJustFinish, status.playing, status.isLoaded, status.currentTime, status.duration]);
 
   const value = useMemo(
     () => ({

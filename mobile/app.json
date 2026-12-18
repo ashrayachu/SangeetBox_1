@@ -26,6 +26,16 @@
         "projectId": "2adf64fe-7dfe-4d66-ba5f-da94b931b8f5"
       }
     },
-    "owner": "ashray_3738"
+    "owner": "ashray_3738",
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "recordAudioAndroid": false,
+          "microphonePermission": false
+        }
+      ]
+    ]
   }
 }

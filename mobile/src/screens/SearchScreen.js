@@ -25,7 +25,7 @@ export default function SearchScreen({ navigation, route }) {
   const { logout, user } = useAuth();
 
   const onSearch = async (searchTerm = query) => {
-    const q = searchTerm.trim();
+    const q = typeof searchTerm === "string" ? searchTerm.trim() : "";
     if (!q) return;
     setQuery(q);
     setLoading(true);
@@ -120,10 +120,10 @@ export default function SearchScreen({ navigation, route }) {
           placeholderTextColor="#888"
           value={query}
           onChangeText={setQuery}
-          onSubmitEditing={onSearch}
+          onSubmitEditing={() => onSearch()}
           returnKeyType="search"
         />
-        <TouchableOpacity style={styles.searchBtn} onPress={onSearch}>
+        <TouchableOpacity style={styles.searchBtn} onPress={() => onSearch()}>
           <Text style={styles.searchBtnText}>Go</Text>
         </TouchableOpacity>
       </View>

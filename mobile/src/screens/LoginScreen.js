@@ -1,5 +1,6 @@
 ﻿import React, { useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../context/AuthContext";
 
 export default function LoginScreen({ navigation }) {
@@ -26,6 +27,7 @@ export default function LoginScreen({ navigation }) {
   };
 
   return (
+    <SafeAreaView style={styles.safe}>
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <Text style={styles.title}>Rianz Karaoke</Text>
       <Text style={styles.subtitle}>Sign in to continue</Text>
@@ -58,10 +60,12 @@ export default function LoginScreen({ navigation }) {
         <Text style={styles.link}>Don't have an account? Register</Text>
       </TouchableOpacity>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: "#0b0b0b" },
   container: { flex: 1, backgroundColor: "#0b0b0b", padding: 24, justifyContent: "center" },
   title: { color: "#fff", fontSize: 32, fontWeight: "700", marginBottom: 6 },
   subtitle: { color: "#aaa", fontSize: 16, marginBottom: 28 },

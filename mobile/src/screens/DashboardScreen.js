@@ -84,6 +84,9 @@ export default function DashboardScreen({ navigation }) {
       title: track.name || details.name || "Unknown song",
       image: details.album?.images?.[0]?.url,
       artist: (details.artists || []).map((item) => item.name).filter(Boolean).join(", "),
+      // Library songs are already on Cloudinary, so they can play without asking the server.
+      url: track.cloudinaryUrl,
+      songDetails: details,
     };
   };
 
@@ -94,20 +97,25 @@ export default function DashboardScreen({ navigation }) {
     playTrack({
       songId: selected.songId,
       songUrl: selected.songUrl,
+      url: selected.url,
+      songDetails: selected.songDetails,
+      title: selected.title,
       queueItems,
       index: queueIndex >= 0 ? queueIndex : index,
     });
   };
 
   const playQueuedTrack = (item, index) => {
-    const queueItems = queue.map((track) => ({
-      songId: track.songId,
-      songUrl: track.songUrl,
-      title: track.title,
-      image: track.image,
-      artist: track.artist,
-    }));
-    playTrack({ songId: item.songId, songUrl: item.songUrl, queueItems, index });
+    const queueItems = queue.map((track) => ({ ...track }));
+    playTrack({
+      songId: item.songId,
+      songUrl: item.songUrl,
+      url: item.url,
+      songDetails: item.songDetails,
+      title: item.title,
+      queueItems,
+      index,
+    });
   };
 
   return (
