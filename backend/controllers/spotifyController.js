@@ -1,27 +1,82 @@
 const axios = require("axios");
-const getSpotifyToken = require("../utlis/spotifyAuth");
 require("dotenv").config();
-
 
 const searchTracks = async (req, res) => {
   const { query } = req.query;
   console.log("query", query);
-  const spotifyToken = await getSpotifyToken();
-  if (!spotifyToken) {
-    console.log("Spotify token is missing, crashing app...");
-    process.exit(1); // Force a crash if no token is available
-  }
-  try {
-    const response = await axios.get(
-      `https://api.spotify.com/v1/search?q=${query}&type=track,playlist&limit=10`,
-      { headers: { Authorization: `Bearer ${spotifyToken}` } }
-    );
 
-    res.json(response.data);
+  if (!query) {
+    return res.status(400).json({ error: "Missing search query" });
+  }
+
+  if (!process.env.RAPIDAPI_KEY) {
+    return res.status(500).json({ error: "Missing RAPIDAPI_KEY" });
+  }
+
+  try {
+    const response = await axios.get("https://spotify81.p.rapidapi.com/search", {
+      params: {
+        q: query,
+        type: "multi",
+        offset: 0,
+        limit: 10,
+        numberOfTopResults: 5,
+      },
+      headers: {
+        "x-rapidapi-key": process.env.RAPIDAPI_KEY,
+        "x-rapidapi-host": "spotify81.p.rapidapi.com",
+      },
+    });
+
+    const data = response.data || {};
+
+    const tracks = (data.tracks || [])
+      .map((item) => item?.data)
+      .filter(Boolean)
+      .map((track) => ({
+        id: track.id,
+        name: track.name,
+        external_urls: {
+          spotify: track.uri ? `https://open.spotify.com/track/${track.id}` : `https://open.spotify.com/track/${track.id}`,
+        },
+        album: {
+          images: (track.albumOfTrack?.coverArt?.sources || []).map((img) => ({
+            url: img.url,
+            height: img.height,
+            width: img.width,
+          })),
+        },
+        artists: (track.artists?.items || []).map((a) => ({
+          name: a?.profile?.name,
+        })),
+      }));
+
+    const playlists = (data.playlists?.items || [])
+      .map((item) => item?.data)
+      .filter(Boolean)
+      .map((playlist) => {
+        const playlistId = playlist.uri?.split(":").pop();
+        const imageUrl = playlist.images?.items?.[0]?.sources?.[0]?.url;
+        return {
+          id: playlistId,
+          name: playlist.name,
+          uri: playlist.uri,
+          images: imageUrl ? [{ url: imageUrl }] : [],
+        };
+      });
+
+    res.json({
+      tracks: { items: tracks },
+      playlists: { items: playlists },
+    });
   } catch (error) {
-    console.log("Error searching tracks:", error);
-    res.status(500).json({ error: "Failed to fetch songs from Spotify" });
-    process.exit(1)
+    const status = error.response?.status;
+    const details = error.response?.data || error.message;
+    console.log("Error searching tracks:", details);
+    res.status(status && status >= 400 && status < 600 ? status : 500).json({
+      error: "Failed to fetch songs from search API",
+      details,
+    });
   }
 };
 

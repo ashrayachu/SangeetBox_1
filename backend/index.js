@@ -1,3 +1,6 @@
+const dns = require("dns");
+dns.setServers(["1.1.1.1", "8.8.8.8"]);
+
 const express = require("express");
 const cors = require("cors");
 const session = require('express-session');
@@ -12,6 +15,7 @@ const PlaylistRoutes = require("./routes/PlaylistRoutes");
 const alltracksRoutes = require("./routes/alltracksRoutes");
 const addPlaylistRoutes = require("./routes/addPlaylistRoutes");
 const userAuthRoutes = require("./routes/userAuthRoutes");
+const dashboardRoutes = require("./routes/dashboardRoutes");
 
 
 
@@ -63,6 +67,7 @@ app.use("/api", songRoutes);
 app.use("/api", PlaylistRoutes);
 app.use("/api", alltracksRoutes);
 app.use("/api", addPlaylistRoutes);
+app.use("/api", dashboardRoutes);
 app.use("/auth", userAuthRoutes);
 
 

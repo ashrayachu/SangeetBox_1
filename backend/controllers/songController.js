@@ -35,12 +35,40 @@ const playSong = async (req, res) => {
 
     if (!audioUrl) return res.status(500).json({ error: "Failed to fetch song audio" });
 
-    // Upload to Cloudinary
-    const uploadResult = await cloudinary.uploader.upload(audioUrl, {
-      resource_type: "auto",
-      folder: "songs",
-      public_id: songId,
-    })
+    // Download audio then upload to Cloudinary via stream.
+    // (Cloudinary remote-fetch can time out on some CDN URLs.)
+    let uploadResult;
+    try {
+      const audioResponse = await axios.get(audioUrl, {
+        responseType: "stream",
+        timeout: 120000,
+        maxRedirects: 5,
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity,
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Accept: "*/*",
+        },
+        validateStatus: (s) => s >= 200 && s < 400,
+      });
+
+      uploadResult = await new Promise((resolve, reject) => {
+        const uploadStream = cloudinary.uploader.upload_stream(
+          { resource_type: "video", folder: "songs", public_id: songId, overwrite: true },
+          (error, result) => {
+            if (error) return reject(error);
+            resolve(result);
+          }
+        );
+
+        audioResponse.data.on("error", reject);
+        uploadStream.on("error", reject);
+        audioResponse.data.pipe(uploadStream);
+      });
+    } catch (uploadError) {
+      console.log("Cloudinary upload failed, falling back to source URL:", uploadError.message || uploadError);
+      uploadResult = { secure_url: audioUrl };
+    }
 
 
     // Save to database

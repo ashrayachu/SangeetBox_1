@@ -78,12 +78,10 @@ export const login = createAsyncThunk(
       // });
 
       // Show success message
-      toast.success("login successful!");
+      toast.success("Login successful!");
 
-      // Redirect after successful registration
-      window.location.href = "https://sangeethbox.netlify.app/";
-      // window.location.href = API_URL;
-
+      // Redirect after successful login
+      window.location.href = "/";
 
       return response.data;
     } catch (error) {
