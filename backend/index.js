@@ -16,6 +16,8 @@ const alltracksRoutes = require("./routes/alltracksRoutes");
 const addPlaylistRoutes = require("./routes/addPlaylistRoutes");
 const userAuthRoutes = require("./routes/userAuthRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
+const lyricsRoutes = require("./routes/lyricsRoutes");
+const userPlaylistRoutes = require("./routes/userPlaylistRoutes");
 
 
 
@@ -26,8 +28,8 @@ app.use(express.json());
 app.use(cors({
     origin: ["http://localhost:5173", "https://sangeethbox.netlify.app"],
     credentials: true, // ✅ Allows sending cookies
-    methods: ["GET", "POST", "PUT", "DELETE"], // ✅ Define allowed methods
-    allowedHeaders: ["Content-Type", "Authorization"], // ✅ Allow necessary headers
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Client"],
 }));
 
 app.use(cookieParser());
@@ -44,11 +46,6 @@ app.use(session({
     },
     proxy: process.env.NODE_ENV === 'production', // ✅ Required if using proxies like Netlify/Vercel
 }));
-app.use((req, res, next) => {
-    console.log("Cookies Received:", req.cookies);
-    console.log("Session Data:", req.session);
-    next();
-});
 
 
 app.use(passport.initialize());
@@ -68,6 +65,8 @@ app.use("/api", PlaylistRoutes);
 app.use("/api", alltracksRoutes);
 app.use("/api", addPlaylistRoutes);
 app.use("/api", dashboardRoutes);
+app.use("/api", lyricsRoutes);
+app.use("/api", userPlaylistRoutes);
 app.use("/auth", userAuthRoutes);
 
 

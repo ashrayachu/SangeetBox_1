@@ -2,7 +2,7 @@
   "expo": {
     "name": "Shruthi",
     "slug": "rianz-karaoke",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -16,7 +16,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.ashray.rianzkaraoke"
+      "package": "com.ashray.rianzkaraoke",
+      "versionCode": 2
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -26,6 +27,19 @@
         "projectId": "2adf64fe-7dfe-4d66-ba5f-da94b931b8f5"
       }
     },
-    "owner": "ashray_3738"
+    "owner": "ashray_3738",
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "recordAudioAndroid": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-asset",
+      "expo-secure-store",
+      "expo-font"
+    ]
   }
 }

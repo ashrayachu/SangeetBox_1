@@ -1,5 +1,5 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import axios from "axios";
+import client from "../../api/client";
 import { toast } from "react-toastify";
 const API_URL = import.meta.env.VITE_API_URL;
 
@@ -9,7 +9,7 @@ export const allTracks = createAsyncThunk("getAllTracks", async (_, { rejectWith
 
     try {
         // const response = await axios.get("http://localhost:5000/api/tracks"); 
-        const response = await axios.get(`${API_URL}/api/tracks`);
+        const response = await client.get("/api/tracks");
 
         return response.data;
     } catch (error) {

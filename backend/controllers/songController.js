@@ -4,94 +4,118 @@ const fetchSong = require("../utlis/fetchSong");
 const { fetchSongDetails } = require("../utlis/fetchSongDetails");
 const axios = require("axios");
 
+// Spotify track IDs are 22 base-62 characters.
+const SONG_ID_PATTERN = /^[A-Za-z0-9]{22}$/;
+
+// Songs being fetched/uploaded right now, keyed by songId. Concurrent plays of the
+// same new song share one job instead of downloading and uploading it twice.
+const inFlight = new Map();
+
+// Download the audio from the source URL and stream it into Cloudinary.
+// (Cloudinary remote-fetch can time out on some CDN URLs.)
+const uploadToCloudinary = async (songId, audioUrl) => {
+  const audioResponse = await axios.get(audioUrl, {
+    responseType: "stream",
+    timeout: 120000,
+    maxRedirects: 5,
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+    headers: {
+      "User-Agent": "Mozilla/5.0",
+      Accept: "*/*",
+    },
+    validateStatus: (s) => s >= 200 && s < 400,
+  });
+
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      { resource_type: "video", folder: "songs", public_id: songId, overwrite: true },
+      (error, result) => {
+        if (error) return reject(error);
+        resolve(result);
+      }
+    );
+
+    audioResponse.data.on("error", reject);
+    uploadStream.on("error", reject);
+    audioResponse.data.pipe(uploadStream);
+  });
+};
+
+// Resolve a playable source URL for a song that isn't cached yet, then upload it
+// to Cloudinary in the background. The returned promise resolves as soon as the
+// source URL is known, so the client can start playing without waiting for the upload.
+const resolveNewSong = (songId) => {
+  if (inFlight.has(songId)) return inFlight.get(songId);
+
+  const songUrl = `https://open.spotify.com/track/${songId}`;
+
+  const job = Promise.all([fetchSongDetails(songId), fetchSong(songUrl)]).then(
+    ([songDetails, { audioUrl, songName }]) => {
+      if (!songDetails) throw new Error("Failed to fetch song details");
+      if (!audioUrl) throw new Error("Failed to fetch song audio");
+
+      // Background upload: only a permanent Cloudinary URL is ever saved. If the
+      // upload fails nothing is stored, so a later play simply tries again.
+      uploadToCloudinary(songId, audioUrl)
+        .then((result) =>
+          Song.findOneAndUpdate(
+            { songId },
+            {
+              songId,
+              name: songName || songDetails.name || "Unknown song",
+              cloudinaryUrl: result.secure_url,
+              songDetails,
+            },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          )
+        )
+        .then(() => console.log(`Cached song ${songId} on Cloudinary`))
+        .catch((error) => console.log(`Cloudinary upload failed for ${songId}:`, error.message || error))
+        .finally(() => inFlight.delete(songId));
+
+      return { audioUrl, songName: songName || songDetails.name, songDetails };
+    }
+  );
+
+  // If the source lookup itself fails, forget the job so the next play retries.
+  job.catch(() => inFlight.delete(songId));
+
+  inFlight.set(songId, job);
+  return job;
+};
+
 const playSong = async (req, res) => {
+  // songUrl from the client is ignored; the Spotify link is built from songId.
+  const { songId } = req.body || {};
+
+  if (typeof songId !== "string" || !SONG_ID_PATTERN.test(songId)) {
+    return res.status(400).json({ error: "Invalid songId" });
+  }
+
   try {
-    const { songId, songUrl } = req.body;
-    
     const existingSong = await Song.findOne({ songId });
     if (existingSong) {
-      console.log("Song already exists in database");
       return res.json({
         songId,
+        name: existingSong.name,
         url: existingSong.cloudinaryUrl,
         songDetails: existingSong.songDetails,
-        cloudinary: true
+        cloudinary: true,
       });
     }
 
-    // Fetch song details
-    const songDetails = await fetchSongDetails(songId).catch((error) => {
-      console.log("Error fetching song details:", error);
-      return null;
-    });
-
-    if (!songDetails) return res.status(500).json({ error: "Failed to fetch song details" });
-
-    // Fetch song URL
-    const { audioUrl, songName } = await fetchSong(songUrl).catch((error) => {
-      console.log("Error fetching song audio:", error);
-      return null;
-    });
-
-    if (!audioUrl) return res.status(500).json({ error: "Failed to fetch song audio" });
-
-    // Download audio then upload to Cloudinary via stream.
-    // (Cloudinary remote-fetch can time out on some CDN URLs.)
-    let uploadResult;
-    try {
-      const audioResponse = await axios.get(audioUrl, {
-        responseType: "stream",
-        timeout: 120000,
-        maxRedirects: 5,
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity,
-        headers: {
-          "User-Agent": "Mozilla/5.0",
-          Accept: "*/*",
-        },
-        validateStatus: (s) => s >= 200 && s < 400,
-      });
-
-      uploadResult = await new Promise((resolve, reject) => {
-        const uploadStream = cloudinary.uploader.upload_stream(
-          { resource_type: "video", folder: "songs", public_id: songId, overwrite: true },
-          (error, result) => {
-            if (error) return reject(error);
-            resolve(result);
-          }
-        );
-
-        audioResponse.data.on("error", reject);
-        uploadStream.on("error", reject);
-        audioResponse.data.pipe(uploadStream);
-      });
-    } catch (uploadError) {
-      console.log("Cloudinary upload failed, falling back to source URL:", uploadError.message || uploadError);
-      uploadResult = { secure_url: audioUrl };
-    }
-
-
-    // Save to database
-    const newSong = new Song({
-      songId,
-      name: songName,
-      cloudinaryUrl: uploadResult.secure_url,
-      songDetails: songDetails
-    });
-
-    await newSong.save();
-
+    const { audioUrl, songName, songDetails } = await resolveNewSong(songId);
     return res.json({
       songId,
       name: songName,
-      url: uploadResult.secure_url,
-      songDetails: songDetails,
-      cloudinary: false
+      url: audioUrl,
+      songDetails,
+      cloudinary: false,
     });
-
   } catch (error) {
-    console.log("Internal Server Error:", error);
-    return res.status(500).json({ message: "Internal server error", error: error.message });
+    console.log(`Failed to play song ${songId}:`, error.message || error);
+    return res.status(502).json({ error: "Couldn't get this song right now. Please try again." });
   }
 };
 

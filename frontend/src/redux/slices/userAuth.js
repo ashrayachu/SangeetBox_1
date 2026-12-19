@@ -1,157 +1,105 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import axios from "axios";
 import { toast } from "react-toastify";
-const API_URL = import.meta.env.VITE_API_URL;
+import client, { refreshSession, setAccessToken } from "../../api/client";
 
-// Async function to search songs
-export const googleAuth = createAsyncThunk("auth/googleAuth", async (_, { rejectWithValue }) => {
+const errorMessage = (error, fallback) =>
+  error.response?.data?.message || error.response?.data?.error || fallback;
 
+// Restore the session on page load (uses the httpOnly refresh cookie, so this
+// works after both password and Google sign-in). Name kept for existing callers.
+export const googleAuth = createAsyncThunk("auth/restore", async (_, { rejectWithValue }) => {
   try {
-    // const response = await axios.get(`http://localhost:5000/auth`, { withCredentials: true });
-    const response = await axios.get(`${API_URL}/auth`, { withCredentials: true });
-
-    return response.data;
-  } catch (error) { 
-    toast.info("Could not find user");
-    return rejectWithValue(error.response?.data?.message || "Could not find google user");
+    const data = await refreshSession();
+    return { user: data.user };
+  } catch {
+    return rejectWithValue(null); // simply not logged in
   }
 });
 
-export const logout = createAsyncThunk("auth/logout", async (_, { rejectWithValue }) => {
-
+export const logout = createAsyncThunk("auth/logout", async () => {
   try {
-    // const response = await axios.get(`http://localhost:5000/logout`, { withCredentials: true });
-    const response = await axios.get(`${API_URL}/auth/logout`, { withCredentials: true });
+    await client.post("/auth/logout");
+  } catch {
+    // even if the server can't be reached, forget the session locally
+  }
+  setAccessToken(null);
+  return null;
+});
 
-    return response.data;
+export const register = createAsyncThunk("auth/register", async (formData, { rejectWithValue }) => {
+  try {
+    const { data } = await client.post("/auth/register", formData);
+    setAccessToken(data.accessToken);
+    toast.success("Registration successful!");
+    return { user: data.user };
   } catch (error) {
-    toast.error("Could not logout. Try again later.");
-    return rejectWithValue(error.response?.data?.message || "logout unsuccessfull");
+    const message =
+      error.response?.status === 409 ? "User already exists. Try logging in." : errorMessage(error, "Registration failed");
+    toast.error(message);
+    return rejectWithValue(message);
   }
 });
 
-
-export const register = createAsyncThunk(
-  "auth/register",
-  async (formData, { rejectWithValue }) => {
-    try {
-      console.log("FormData being sent:", formData); // Debugging log
-
-      const response = await axios.post(`${API_URL}/auth/register`, formData, {
-        withCredentials: true, // Ensure cookies are sent if required
-      });
-      // const response = await axios.post(`http://localhost:5173/register`, formData, {
-      //   withCredentials: true, // Ensure cookies are sent if required
-      // });
-
-      // Show success message
-      toast.success("Registration successful!");
-
-      // Redirect after successful registration
-      window.location.href = "http://localhost:5173/";
-      // window.location.href = API_URL;
-
-
-      return response.data;
-    } catch (error) {
-      if (error.response?.status === 409) {
-        toast.error("User already exists. Try logging in.");
-      } else {
-        toast.error(error.response?.data?.message || "Registration failed");
-      }
-      return rejectWithValue(error.response?.data?.message || "Registration failed");
-    }
+export const login = createAsyncThunk("auth/login", async ({ email, password }, { rejectWithValue }) => {
+  try {
+    const { data } = await client.post("/auth/login", { email, password });
+    setAccessToken(data.accessToken);
+    toast.success("Login successful!");
+    return { user: data.user };
+  } catch (error) {
+    const message = errorMessage(error, "Login failed");
+    toast.error(message);
+    return rejectWithValue(message);
   }
-);
-
-export const login = createAsyncThunk(
-  "auth/login",
-  async (formData, { rejectWithValue }) => {
-    try {
-      console.log("FormData being sent:", formData); // Debugging log
-
-      const response = await axios.post(`${API_URL}/auth/login`, formData, {
-        withCredentials: true, // Ensure cookies are sent if required
-      });
-      // const response = await axios.post(`http://localhost:5000/login`, formData, {
-      //   withCredentials: true, // Ensure cookies are sent if required
-      // });
-
-      // Show success message
-      toast.success("Login successful!");
-
-      // Redirect after successful login
-      window.location.href = "/";
-
-      return response.data;
-    } catch (error) {
-      
-        toast.error(error.response?.data?.message || "login failed");
-      return rejectWithValue(error.response?.data?.message || "login failed");
-    }
-  }
-);
+});
 
 const auth = createSlice({
   name: "auth",
   initialState: {
-    userDoc: null,
-    status: "idle",
+    userDoc: null, // { user: { id, name, email, image, role } }
+    status: "idle", // idle until the first session check finishes
     error: null,
   },
-  reducers: {},
+  reducers: {
+    // Called when a background token refresh finds the session gone (or renewed).
+    sessionChanged: (state, action) => {
+      state.userDoc = action.payload ? { user: action.payload } : null;
+    },
+  },
   extraReducers: (builder) => {
+    const pending = (state) => {
+      state.status = "loading";
+      state.error = null;
+    };
+    const signedIn = (state, action) => {
+      state.status = "succeeded";
+      state.userDoc = action.payload;
+    };
+    const failed = (state, action) => {
+      state.status = "failed";
+      state.error = action.payload || null;
+    };
     builder
-      .addCase(googleAuth.pending, (state) => {
-        state.status = "loading";
-        state.error = null;  // ✅ Reset error on new search
-      })
-      .addCase(googleAuth.fulfilled, (state, action) => {
-        state.status = "succeeded";
-        state.userDoc = action.payload;
-      })
-      .addCase(googleAuth.rejected, (state, action) => {
+      .addCase(googleAuth.pending, pending)
+      .addCase(googleAuth.fulfilled, signedIn)
+      .addCase(googleAuth.rejected, (state) => {
         state.status = "failed";
-        state.error = action.payload || "google auth failed";  // ✅ Ensuring error handling is correct
-      })
-      .addCase(logout.pending, (state) => {
-        state.status = "loading";
-        state.error = null;  // ✅ Reset error on new search
-      })
-      .addCase(logout.fulfilled, (state, action) => {
-        state.status = "idle";
         state.userDoc = null;
       })
-      .addCase(logout.rejected, (state, action) => {
-        state.status = "failed";
-        state.error = action.payload || "logout failed";  // ✅ Ensuring error handling is correct
-      })
-      .addCase(register.pending, (state) => {
-        state.status = "loading";
-        state.error = null;  // ✅ Reset error on new search
-      })
-      .addCase(register.fulfilled, (state, action) => {
-        state.status = "succeeded";
-        state.userDoc = action.payload;
-      })
-      .addCase(register.rejected, (state, action) => {
-        state.status = "failed";
-        state.error = action.payload || "registration failed";  // ✅ Ensuring error handling is correct
-      })
-      .addCase(login.pending, (state) => {
-        state.status = "loading";
-        state.error = null;  // ✅ Reset error on new search
-      })
-      .addCase(login.fulfilled, (state, action) => {
-        state.status = "succeeded";
-        state.userDoc = action.payload;
-      })
-      .addCase(login.rejected, (state, action) => {
-        state.status = "failed";
-        state.error = action.payload || "login failed";  // ✅ Ensuring error handling is correct
-      })
-
+      .addCase(register.pending, pending)
+      .addCase(register.fulfilled, signedIn)
+      .addCase(register.rejected, failed)
+      .addCase(login.pending, pending)
+      .addCase(login.fulfilled, signedIn)
+      .addCase(login.rejected, failed)
+      .addCase(logout.fulfilled, (state) => {
+        state.status = "idle";
+        state.userDoc = null;
+      });
   },
 });
 
+export const { sessionChanged } = auth.actions;
+export const selectUser = (state) => state.auth?.userDoc?.user || null;
+export const selectIsAdmin = (state) => state.auth?.userDoc?.user?.role === "admin";
 export default auth.reducer;

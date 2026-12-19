@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { useDispatch, useSelector } from "react-redux";
 import { allTracks } from "../redux/slices/allTracks";
-import { playSong, setCurrentIndex } from "../redux/slices/playSong";
+import { selectIsAdmin } from "../redux/slices/userAuth";
+import { playItem } from "../utils/playback";
 import CircularProgress from "@mui/material/CircularProgress";
 
 const AllTracks = () => {
@@ -9,25 +10,24 @@ const AllTracks = () => {
 
     // Fixing state selection
     const alltracks = useSelector((state) => state.allTracks?.tracks || []);
-    const status = useSelector((state) => state.playSong.status);
     const trackStatus = useSelector((state) => state.allTracks?.status);
+    const isAdmin = useSelector(selectIsAdmin);
+    const authStatus = useSelector((state) => state.auth.status);
 
     useEffect(() => {
-        dispatch(allTracks());
-    }, [dispatch]);
+        if (isAdmin) dispatch(allTracks());
+    }, [dispatch, isAdmin]);
 
-    const handlePlay = (songId, songUrl, index) => {
-        if (status !== 'loading') {
-            dispatch(setCurrentIndex(index));
-            dispatch(playSong({ songId, songUrl })).catch((error) => {
-                alert("Error playing the song:");
-                console.error("Error playing the song:", error);
-            });
+    // Every song on Cloudinary: admins only (the API enforces this too).
+    if (!isAdmin) {
+        return (
+            <div className="w-full min-h-screen bg-black flex items-center justify-center text-neutral-400">
+                {authStatus === "loading" || authStatus === "idle" ? <CircularProgress sx={{ color: "white" }} /> : "This page is for admins only."}
+            </div>
+        );
+    }
 
-        }
-    };
-
-    console.log("allTracks:", alltracks);
+    const handlePlay = (index) => playItem(dispatch, alltracks[index], { index });
 
     return (
         <div className="w-full gap-10 min-h-screen bg-black">
@@ -61,7 +61,7 @@ const AllTracks = () => {
                         <p className="text-gray-400 text-sm sm:text-base">
                             {alltracks.length ?? "0"} songs
                         </p>
-                        <button className="text-amber-100 text-sm sm:text-base font-medium bg-white/10 hover:bg-white/20 px-4 py-2 rounded-md transition-all">
+                        <button onClick={() => alltracks.length && handlePlay(0)} className="text-amber-100 text-sm sm:text-base font-medium bg-white/10 hover:bg-white/20 px-4 py-2 rounded-md transition-all">
                             Play
                         </button>
                     </div>
@@ -75,7 +75,7 @@ const AllTracks = () => {
                 ) : alltracks.length > 0 ? (
                     <ul>
                         {alltracks.map((result, index) => (
-                            <li key={index} onClick={()=>handlePlay(result.songId, result.songDetails?.external_urls?.spotify, index)} >
+                            <li key={index} onClick={() => handlePlay(index)} >
                                 <div className={`flex items-center gap-2 w-full hover:bg-neutral-800 cursor-pointer p-2 rounded-lg`}>
                                     <div>
                                         <img src={result.songDetails?.album?.images?.[0]?.url} alt="album cover" className="w-12 h-12" />

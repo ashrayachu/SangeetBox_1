@@ -1,27 +1,29 @@
-﻿import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import client from "../api/client";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import client, { clearSession, getRefreshToken, refreshSession, setSessionExpiredHandler, storeSession } from "../api/client";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState(null);
+  const [user, setUser] = useState(null); // { id, name, email, image, role }
   const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
+    setSessionExpiredHandler(() => {
+      queryClient.clear();
+      setUser(null);
+    });
     (async () => {
       try {
-        const storedToken = await AsyncStorage.getItem("token");
-        if (storedToken) {
-          setToken(storedToken);
-          const res = await client.get("/auth");
-          setUser(res.data?.user || null);
+        // Restore the session with the stored refresh token.
+        if (await getRefreshToken()) {
+          const data = await refreshSession();
+          setUser(data?.user || null);
         }
       } catch (e) {
-        await AsyncStorage.removeItem("token");
+        // 401 already cleared the session; offline just means "log in again later"
         setUser(null);
-        setToken(null);
       } finally {
         setLoading(false);
       }
@@ -30,38 +32,34 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const res = await client.post("/auth/login", { email, password });
-    const nextToken = res.data?.token;
-    if (nextToken) {
-      await AsyncStorage.setItem("token", nextToken);
-      setToken(nextToken);
-    }
+    await storeSession(res.data);
     setUser(res.data?.user || null);
     return res.data;
   };
 
   const register = async (username, email, password) => {
     const res = await client.post("/auth/register", { username, email, password });
-    const nextToken = res.data?.token;
-    if (nextToken) {
-      await AsyncStorage.setItem("token", nextToken);
-      setToken(nextToken);
-    }
+    await storeSession(res.data);
     setUser(res.data?.user || null);
     return res.data;
   };
 
   const logout = async () => {
     try {
-      await client.get("/auth/logout");
+      const refreshToken = await getRefreshToken();
+      await client.post("/auth/logout", { refreshToken }); // revokes it on the server
     } catch (e) {
-      // ignore; local logout still clears session
+      // ignore; local logout still clears the session
     }
-    await AsyncStorage.removeItem("token");
-    setToken(null);
+    await clearSession();
+    queryClient.clear(); // don't show this user's playlists to the next one
     setUser(null);
   };
 
-  const value = useMemo(() => ({ user, token, loading, login, register, logout }), [user, token, loading]);
+  const value = useMemo(
+    () => ({ user, isAdmin: user?.role === "admin", loading, login, register, logout }),
+    [user, loading]
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

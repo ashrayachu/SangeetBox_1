@@ -1,302 +1,493 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactPlayer from "react-player";
-import { useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { playPause, playSong, stopSong, toggleMaximize, nextSong, prevSong } from "../redux/slices/playSong"; // Import actions
-import Slider from '@mui/material/Slider';
-import CircularProgress from '@mui/material/CircularProgress';
-import { searchSongs } from "../redux/slices/searchSong";
-
-import { useNavigate } from "react-router-dom";
-
-
+import Slider from "@mui/material/Slider";
+import CircularProgress from "@mui/material/CircularProgress";
 import {
+  ArrowDownToLine,
+  ChevronDown,
   Maximize2,
   Mic2,
+  Pause,
   Play,
   Repeat,
-  Shuffle,
+  Repeat1,
   SkipBack,
   SkipForward,
+  Volume1,
   Volume2,
-  Pause,
-  ArrowDownToLine
-} from "lucide-react"
+  VolumeX,
+} from "lucide-react";
+import { nextSong, playPause, prevSong, queueItemId, toggleMaximize } from "../redux/slices/playSong";
+import LyricsPanel from "./LyricsPanel";
+import AddToPlaylistMenu from "./AddToPlaylistMenu";
+import { prefetchLyrics } from "../hooks/useLyrics";
+import { attach, canProcess, detach, ensureAudioContext, getGraph, isWired } from "../audio/vocalReducer";
+import { playItem } from "../utils/playback";
+
+const FALLBACK_ART =
+  "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?q=80&w=600&auto=format&fit=crop";
+
+const formatTime = (seconds) => {
+  if (!seconds || !Number.isFinite(seconds)) return "0:00";
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+};
+
+const sliderSx = {
+  color: "#fff",
+  height: 4,
+  padding: "10px 0",
+  "& .MuiSlider-thumb": {
+    width: 12,
+    height: 12,
+    opacity: 0,
+    transition: "opacity 0.15s",
+    "&:hover, &.Mui-focusVisible, &.Mui-active": { boxShadow: "0 0 0 6px rgb(255 255 255 / 16%)" },
+  },
+  "&:hover .MuiSlider-thumb, & .Mui-active": { opacity: 1 },
+  "&:hover .MuiSlider-track": { color: "#1ed760" },
+  "& .MuiSlider-rail": { opacity: 0.25 },
+};
+
+const IconButton = ({ onClick, label, active, disabled, children, className = "" }) => (
+  <button
+    onClick={onClick}
+    disabled={disabled}
+    aria-label={label}
+    title={label}
+    className={`p-2 rounded-full transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${
+      active ? "text-green-500" : "text-neutral-400 hover:text-white"
+    } ${className}`}
+  >
+    {children}
+  </button>
+);
 
 const MusicPlayer = () => {
-
-  const { error } = useSelector((state) => state.playSong);
-  const navigate = useNavigate();
-
-  const playerRef = useRef(null);
   const dispatch = useDispatch();
+  const playerRef = useRef(null);
 
-  // useEffect(() => {
-  //   if (error) {
-  //     navigate("/error", {
-  //       state: {
-  //         message: error, status: status
-  //       }
-  //     });
-  //   }
-  // }, [error, navigate]);
+  const currentSong = useSelector((s) => s.playSong.currentSong);
+  const pendingSong = useSelector((s) => s.playSong.pendingSong);
+  const status = useSelector((s) => s.playSong.status);
+  const maximize = useSelector((s) => s.playSong.maximize);
+  const currentIndex = useSelector((s) => s.playSong.currentIndex);
+  const playlistItems = useSelector((s) => s.playSong.playlist);
 
-  const [volume, setVolume] = useState(30);
-  const [foundSong, setFoundSong] = useState(null);
+  const [volume, setVolume] = useState(() => Number(localStorage.getItem("volume") ?? 60));
+  const [muted, setMuted] = useState(false);
   const [position, setPosition] = useState(0);
-  const [playerDuration, setPlayerDuration] = useState(0);
+  const [seekValue, setSeekValue] = useState(null); // while dragging the progress bar
+  const [duration, setDuration] = useState(0);
+  const [repeat, setRepeat] = useState(false);
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [karaokeOn, setKaraokeOn] = useState(false);
+  const [vocalLevel, setVocalLevel] = useState(() => {
+    const saved = localStorage.getItem("vocalLevel");
+    return saved !== null && Number.isFinite(Number(saved)) ? Number(saved) : 15;
+  });
+  const [playerKey, setPlayerKey] = useState(0);
 
-  const { searchResults } = useSelector((state) => state.search);
+  const loading = status === "loading";
+  const isPlaying = status === "playing";
 
+  // While a song is loading, show the clicked song's details right away.
+  const details = currentSong?.songDetails;
+  const shown = loading && pendingSong
+    ? pendingSong
+    : {
+        title: details?.name || currentSong?.name || "",
+        artist: (details?.artists || []).map((a) => a.name).filter(Boolean).join(", "),
+        image: details?.album?.images?.[0]?.url,
+      };
+  const image = shown.image || FALLBACK_ART;
 
+  useEffect(() => {
+    setPosition(0);
+    setSeekValue(null);
+  }, [currentSong?.url]);
 
-  const currentSong = useSelector((state) => state.playSong?.currentSong);
-  const status = useSelector((state) => state.playSong?.status);
-  const maximize = useSelector((state) => state.playSong?.maximize);
-  const currentIndex = useSelector((state) => state.playSong?.currentIndex);
+  // ---- Queue ----
+  const hasNext = !!playlistItems?.length && currentIndex < playlistItems.length - 1;
+  const hasPrev = !!playlistItems?.length && currentIndex > 0;
 
-  const playlistItems = useSelector((state) => state.playSong?.playlist);
-
-  const image = currentSong?.songDetails?.album?.images?.[0]?.url
-  const title = currentSong?.songDetails?.name
-  const artist = currentSong?.songDetails?.artists?.[0]?.name
-
-
-
-  const handleToggleMaximize = () => { dispatch(toggleMaximize()); };
-
-  const handlePlayPause = () => {
-    dispatch(playPause());
-  };
-  const handleNextSong = () => {
-    if (!playlistItems || playlistItems.length === 0) return; // Ensure playlist exists
-
-    if (currentIndex < playlistItems.length - 1) {
-      let songId = playlistItems[currentIndex + 1]?.songDetails?.id;
-      let songUrl = playlistItems[currentIndex + 1]?.songDetails?.external_urls?.spotify;
-
-      // Fallback if songDetails is missing
-      if (!songId) {
-        songId = playlistItems[currentIndex + 1]?.track?.id;
-        songUrl = playlistItems[currentIndex + 1]?.track?.external_urls?.spotify;
-
-      }
-
-      if (songId && status !== "loading") {
-        dispatch(nextSong());
-
-        dispatch(playSong({ songId, songUrl }))
-          .catch((error) => {
-            alert("Error playing the song.");
-            console.error("Error playing the song:", error);
-          });
-      }
-    }
+  const handleNext = () => {
+    if (!hasNext) return;
+    const item = playlistItems[currentIndex + 1];
+    if (!queueItemId(item)) return;
+    dispatch(nextSong());
+    playItem(dispatch, item);
   };
 
-  const handlePrevSong = () => {
-    if (currentIndex > 0) {
-
-      let songId = playlistItems[currentIndex - 1]?.songDetails?.id;
-      let songUrl = playlistItems[currentIndex - 1]?.songDetails?.external_urls?.spotify;
-      if (!songId) {
-        songId = playlistItems[currentIndex + 1]?.track?.id;
-        songUrl = playlistItems[currentIndex + 1]?.track?.external_urls?.spotify;
-
-      }
-      if (songId && status !== "loading") {
-        dispatch(prevSong());
-
-        dispatch(playSong({ songId, songUrl }))
-          .catch((error) => {
-            alert("Error playing the song.");
-            console.error("Error playing the song:", error);
-          });
-      }
-
+  const handlePrev = () => {
+    // Like most players: restart the song if we're more than 3 s in.
+    if (position > 3 || !hasPrev) {
+      playerRef.current?.seekTo(0, "seconds");
+      setPosition(0);
+      return;
     }
+    const item = playlistItems[currentIndex - 1];
+    if (!queueItemId(item)) return;
+    dispatch(prevSong());
+    playItem(dispatch, item);
+  };
 
-  }
+  const handleEnded = () => {
+    if (hasNext) handleNext();
+    else if (status === "playing") dispatch(playPause());
+  };
+
+  // Have the next song's lyrics ready before it starts.
+  useEffect(() => {
+    const nextId = queueItemId(playlistItems?.[currentIndex + 1]);
+    if (nextId) prefetchLyrics(nextId);
+  }, [playlistItems, currentIndex]);
+
+  // ---- Seeking / volume ----
+  const getTimeSec = () => playerRef.current?.getCurrentTime?.() || 0;
+  const seekToSeconds = (sec) => {
+    setPosition(sec);
+    playerRef.current?.seekTo(sec, "seconds");
+  };
+  const commitSeek = (_, value) => {
+    seekToSeconds(value);
+    setSeekValue(null);
+  };
+  const changeVolume = (_, value) => {
+    setVolume(value);
+    setMuted(value === 0);
+    localStorage.setItem("volume", String(value));
+  };
+  const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
+
   const handleDownload = () => {
     if (!currentSong?.url) return;
-
     const link = document.createElement("a");
     link.href = currentSong.url;
-    link.setAttribute("download", title || "song.mp3");
+    link.setAttribute("download", shown.title || "song.mp3");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  const handleSeek = (_, value) => {
-    setPosition(value);
-    if (playerRef.current) {
-      playerRef.current.seekTo(value, "minutes"); // ✅ Move playback position
+  const handleToggleLyrics = () => {
+    const next = !showLyrics;
+    setShowLyrics(next);
+    if (next && !maximize) dispatch(toggleMaximize());
+  };
+
+  // Space bar = play/pause (unless typing in a field).
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.code !== "Space" || e.repeat) return;
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+      if (!currentSong) return;
+      e.preventDefault();
+      dispatch(playPause());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [currentSong, dispatch]);
+
+  // ---- Karaoke: turn the vocals down (see audio/vocalReducer.js) ----
+  const songUrl = currentSong?.url || "";
+  const processable = canProcess(songUrl);
+  const getMediaElement = () => {
+    const el = playerRef.current?.getInternalPlayer?.();
+    return el instanceof HTMLMediaElement ? el : null;
+  };
+
+  // Only CORS-enabled audio (Cloudinary) can be processed; the browser would
+  // play anything else silently once it runs through the audio graph.
+  const playerConfig = useMemo(
+    () => ({ file: { forceAudio: true, attributes: processable ? { crossOrigin: "anonymous" } : {} } }),
+    [processable]
+  );
+
+  // A song that can't be processed must not reuse an audio element that is
+  // already routed through the vocal reducer, so give it a fresh element.
+  useEffect(() => {
+    const el = getMediaElement();
+    if (el && isWired(el) && !processable) {
+      detach(el);
+      setPlayerKey((k) => k + 1);
     }
+  }, [songUrl]);
+
+  // Apply the karaoke switch and vocal level to the current audio element.
+  useEffect(() => {
+    if (!songUrl) return undefined;
+    let timer;
+    let tries = 0;
+    const apply = () => {
+      const el = getMediaElement();
+      if (!el) {
+        if (tries++ < 25) timer = setTimeout(apply, 200); // player still mounting
+        return;
+      }
+      if (karaokeOn && processable) {
+        const graph = attach(el);
+        graph?.setVocalLevel(vocalLevel / 100);
+        graph?.setEnabled(true);
+      } else {
+        getGraph(el)?.setEnabled(false);
+      }
+    };
+    apply();
+    return () => clearTimeout(timer);
+  }, [karaokeOn, vocalLevel, songUrl, processable, playerKey]);
+
+  const handleToggleKaraoke = () => {
+    ensureAudioContext(); // must start inside the click (browser autoplay rules)
+    setKaraokeOn((on) => !on);
+  };
+  const handleVocalLevel = (level) => {
+    setVocalLevel(level);
+    localStorage.setItem("vocalLevel", String(level));
   };
 
-  const formatTime = (seconds) => {
-    if (!seconds) return "0:00";
-    const minutes = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${minutes}:${secs < 10 ? "0" : ""}${secs}`;
-  };
+  // Nothing played yet: no player at all.
+  if (!currentSong && !pendingSong) return null;
 
+  const shownPosition = seekValue ?? position;
+  const progressPercent = duration ? Math.min(100, (shownPosition / duration) * 100) : 0;
+
+  const playButton = (size) => (
+    <button
+      onClick={() => dispatch(playPause())}
+      disabled={loading || !currentSong}
+      aria-label={isPlaying ? "Pause" : "Play"}
+      className={`${size} rounded-full bg-white flex items-center justify-center hover:scale-105 active:scale-95 transition-transform disabled:hover:scale-100`}
+    >
+      {loading ? (
+        <CircularProgress size={18} thickness={5} sx={{ color: "black" }} />
+      ) : isPlaying ? (
+        <Pause className="h-5 w-5 text-black" fill="black" />
+      ) : (
+        <Play className="h-5 w-5 text-black ml-0.5" fill="black" />
+      )}
+    </button>
+  );
+
+  const progressBar = (
+    <div className="w-full flex items-center gap-3">
+      <span className="text-[11px] tabular-nums text-neutral-400 w-10 text-right">{formatTime(shownPosition)}</span>
+      <Slider
+        aria-label="Song position"
+        size="small"
+        value={shownPosition}
+        min={0}
+        step={1}
+        max={duration || 1}
+        disabled={loading || !duration}
+        onChange={(_, v) => setSeekValue(v)}
+        onChangeCommitted={commitSeek}
+        sx={sliderSx}
+      />
+      <span className="text-[11px] tabular-nums text-neutral-400 w-10">{formatTime(duration)}</span>
+    </div>
+  );
+
+  const transport = (
+    <div className="flex items-center gap-2 md:gap-4">
+      <IconButton onClick={handlePrev} label="Previous" disabled={loading}>
+        <SkipBack className="h-5 w-5" fill="currentColor" />
+      </IconButton>
+      {playButton("w-10 h-10")}
+      <IconButton onClick={handleNext} label="Next" disabled={!hasNext}>
+        <SkipForward className="h-5 w-5" fill="currentColor" />
+      </IconButton>
+      <IconButton onClick={() => setRepeat((r) => !r)} label={repeat ? "Repeat: on" : "Repeat: off"} active={repeat}>
+        {repeat ? <Repeat1 className="h-5 w-5" /> : <Repeat className="h-5 w-5" />}
+      </IconButton>
+    </div>
+  );
+
+  const volumeControl = (
+    <div className="flex items-center gap-1">
+      <IconButton onClick={() => setMuted((m) => !m)} label={muted ? "Unmute" : "Mute"}>
+        <VolumeIcon className="h-5 w-5" />
+      </IconButton>
+      <Slider
+        aria-label="Volume"
+        size="small"
+        value={muted ? 0 : volume}
+        onChange={changeVolume}
+        sx={{ ...sliderSx, width: 100 }}
+      />
+    </div>
+  );
+
+  const songInfo = (big) => (
+    <div className="min-w-0">
+      <div className={`truncate font-semibold text-white ${big ? "text-2xl md:text-3xl" : "text-sm"}`}>
+        {shown.title || "Loading song…"}
+      </div>
+      <div className={`truncate text-neutral-400 ${big ? "text-base mt-1" : "text-xs"}`}>
+        {loading ? <span className="text-green-500">Loading…</span> : shown.artist}
+      </div>
+    </div>
+  );
+
+  const addButton = !loading && currentSong?.songId && (
+    <AddToPlaylistMenu songId={currentSong.songId} songDetails={currentSong.songDetails} />
+  );
 
   return (
     <>
-      <div className={`border-t border-neutral-800 bg-black p-5  ${maximize ? "fixed top-0 left-0 h-screen w-full" : "min-h-[15vh] fixed bottom-0 left-0 w-full  "
-        }`}
-      >
-        <div className={`${maximize ? "flex flex-col items-center justify-center gap-2 w-full" : "hidden"}`} >
-          <div className="w-full md:h-[85vh] flex items-center justify-center">
-            <img
-              src={image || "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D "}
-              alt="Now Playing"
-              className="w-full h-[75vh] object-contain"
-            />
+      {/* ---------- Full-screen player ---------- */}
+      {maximize && (
+        <div className="fixed inset-0 z-[55] flex flex-col bg-neutral-950 text-white overflow-hidden">
+          <img src={image} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-40" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/60 to-black" />
+
+          <div className="relative flex items-center justify-between p-4">
+            <IconButton onClick={() => dispatch(toggleMaximize())} label="Close full screen">
+              <ChevronDown className="h-7 w-7" />
+            </IconButton>
+            <span className="text-xs uppercase tracking-[0.2em] text-neutral-300">Now playing</span>
+            <IconButton onClick={handleToggleLyrics} label="Lyrics" active={showLyrics}>
+              <Mic2 className="h-5 w-5" />
+            </IconButton>
           </div>
 
-          <div className={`${maximize ? "flex flex-col w-full h-[10vh] md:hidden" : "hidden"}`}>
-            <div className="font-medium text-white">{title}</div>
-            <div className="text-sm text-neutral-400">{artist}</div>
+          <div className="relative flex-1 min-h-0 flex items-center justify-center px-6">
+            {showLyrics ? (
+              <div className="w-full max-w-3xl h-full">
+                <LyricsPanel
+                  songId={currentSong?.songId}
+                  getTimeSec={getTimeSec}
+                  onSeek={seekToSeconds}
+                  vocal={{
+                    available: processable,
+                    enabled: karaokeOn,
+                    level: vocalLevel,
+                    onToggle: handleToggleKaraoke,
+                    onLevel: handleVocalLevel,
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="relative">
+                <img
+                  src={image}
+                  alt={shown.title}
+                  className={`w-[min(70vw,55vh)] aspect-square object-cover rounded-xl shadow-2xl transition-opacity ${loading ? "opacity-60" : ""}`}
+                />
+                {loading && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <CircularProgress sx={{ color: "white" }} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="relative w-full max-w-3xl mx-auto px-6 pb-8 pt-4 flex flex-col gap-3">
+            <div className="flex items-end justify-between gap-4">
+              {songInfo(true)}
+              {addButton}
+            </div>
+            {progressBar}
+            <div className="flex items-center justify-between">
+              <div className="hidden md:block w-40">{volumeControl}</div>
+              {transport}
+              <div className="hidden md:flex w-40 justify-end">
+                <IconButton onClick={handleDownload} label="Download" disabled={!currentSong?.url}>
+                  <ArrowDownToLine className="h-5 w-5" />
+                </IconButton>
+              </div>
+            </div>
           </div>
         </div>
+      )}
 
-        <div className="flex md:grid grid-cols-3 items-center gap-4">
-          <div className={`hidden md:flex items-center gap-4`}>
-            <img
-              src={image || "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D "}
-              alt="Now Playing"
-              width={56}
-              height={56}
-              className="rounded"
-            />
-            <div>
-              <div className="font-medium text-white">{title}</div>
-              <div className="text-sm text-neutral-400">{artist}</div>
-            </div>
+      {/* ---------- Bottom bar ---------- */}
+      {!maximize && (
+        <div className="fixed bottom-0 left-0 w-full bg-neutral-950/95 backdrop-blur border-t border-neutral-800 text-white animate-[slideUp_0.25s_ease-out]">
+          {/* thin progress line on small screens */}
+          <div className="md:hidden h-0.5 bg-neutral-800">
+            <div className="h-full bg-green-500 transition-[width] duration-200" style={{ width: `${progressPercent}%` }} />
           </div>
-          <div className="flex w-full h-full flex-col items-center gap-2 ">
-            <div className="flex items-center gap-4">
-              <button>
-                <Shuffle className="h-5 w-5 text-neutral-400" />
-              </button>
-              <button>
-                <SkipBack className="h-5 w-5 text-neutral-400" onClick={handlePrevSong} />
-              </button>
-              {status === "loading" ? (<CircularProgress className="h-5 w-5" />) : status === "playing" ? (
-                <button className="bg-white rounded-full p-2" onClick={handlePlayPause}>
-                  <Pause className="h-5 w-5 text-black" fill="black" />
-                </button>) : (
-                <button className="bg-white rounded-full p-2" onClick={handlePlayPause}>
-                  <Play className="h-5 w-5 text-black" fill="black" />
-                </button>
-              )}
 
-              <button onClick={handleNextSong} >
-                <SkipForward className="h-5 w-5 text-neutral-400" />
+          <div className="flex md:grid md:grid-cols-[1fr_minmax(0,2fr)_1fr] items-center gap-3 px-3 md:px-4 py-2 md:py-3">
+            {/* Song */}
+            <div className="flex items-center gap-3 min-w-0 flex-1 md:flex-none">
+              <button
+                onClick={() => dispatch(toggleMaximize())}
+                className="relative shrink-0"
+                aria-label="Open full screen player"
+              >
+                <img src={image} alt="" className={`w-12 h-12 md:w-14 md:h-14 rounded-md object-cover ${loading ? "opacity-50" : ""}`} />
+                {loading && (
+                  <span className="absolute inset-0 flex items-center justify-center">
+                    <CircularProgress size={20} sx={{ color: "white" }} />
+                  </span>
+                )}
               </button>
-              <button>
-                <Repeat className="h-5 w-5 text-neutral-400" />
+              <button className="min-w-0 text-left" onClick={() => dispatch(toggleMaximize())}>
+                {songInfo(false)}
               </button>
+              <div className="hidden md:block">{addButton}</div>
             </div>
-            <div className="w-full flex gap-3 items-center">
-              <div className="text-xs text-neutral-400">{formatTime(position)}</div>
-              <Slider
-                aria-label="time-indicator"
-                size="small"
-                value={position}
-                min={0}
-                step={1}
-                max={playerDuration}
-                onChange={handleSeek}
-                sx={(t) => ({
-                  color: 'white',
-                  height: 4,
-                  '& .MuiSlider-thumb': {
-                    width: 8,
-                    height: 8,
-                    '&:hover, &.Mui-focusVisible': {
-                      boxShadow: `0px 0px 0px 8px ${'rgb(0 0 0 / 16%)'}`,
-                      ...t.applyStyles('dark', {
-                        boxShadow: `0px 0px 0px 8px ${'rgb(255 255 255 / 16%)'}`,
-                      }),
-                    },
-                    '&.Mui-active': {
-                      width: 20,
-                      height: 20,
-                    },
-                  },
-                  '& .MuiSlider-rail': {
-                    opacity: 0.28,
-                  },
-                  ...t.applyStyles('dark', {
-                    color: '#fff',
-                  }),
-                })}
-              />
-              <div className="text-xs text-neutral-400">{formatTime(playerDuration)}</div>
-              <Maximize2 className="md:hidden flex h-5 w-5 text-neutral-400 hover:text-white" onClick={handleToggleMaximize} />
 
+            {/* Controls (desktop) */}
+            <div className="hidden md:flex flex-col items-center gap-1 min-w-0">
+              {transport}
+              {progressBar}
             </div>
-          </div>
-          <div className={`hidden md:flex w-full justify-center items-center gap-4`}>
-            <Mic2 className="h-5 w-5 text-neutral-400 hover:text-white" />
-            <ArrowDownToLine className="h-5 w-5 text-neutral-400 hover:text-white" onClick={handleDownload} />
-            <div className="flex items-center gap-3">
-              <Volume2 className="h-5 w-5 text-neutral-400" />
 
-              <Slider
-                aria-label="Volume"
-                value={volume}
-                onChange={(e, newValue) => setVolume(newValue)}
-                sx={(t) => ({
-                  color: 'white',
-                  width: 150,
-                  '& .MuiSlider-track': {
-                    border: 'none',
-                  },
-                  '& .MuiSlider-thumb': {
-                    width: 14,
-                    height: 14,
-                    backgroundColor: '#fff',
-                    '&::before': {
-                      boxShadow: '0 4px 8px rgba(0,0,0,0.4)',
-                    },
-                    '&:hover, &.Mui-focusVisible, &.Mui-active': {
-                      boxShadow: 'none',
-                    },
-                  },
-                  ...t.applyStyles('dark', {
-                    color: '#fff',
-                  }),
-                })}
-              />
+            {/* Right side */}
+            <div className="hidden md:flex items-center justify-end gap-1">
+              <IconButton onClick={handleToggleLyrics} label="Lyrics & karaoke" active={showLyrics}>
+                <Mic2 className="h-5 w-5" />
+              </IconButton>
+              <IconButton onClick={handleDownload} label="Download" disabled={!currentSong?.url}>
+                <ArrowDownToLine className="h-5 w-5" />
+              </IconButton>
+              {volumeControl}
+              <IconButton onClick={() => dispatch(toggleMaximize())} label="Full screen">
+                <Maximize2 className="h-5 w-5" />
+              </IconButton>
             </div>
-            <Maximize2 className="h-5 w-5 text-neutral-400 hover:text-white" onClick={handleToggleMaximize} />
+
+            {/* Controls (mobile) */}
+            <div className="flex md:hidden items-center gap-1">
+              <IconButton onClick={handleToggleLyrics} label="Lyrics" active={showLyrics}>
+                <Mic2 className="h-5 w-5" />
+              </IconButton>
+              {playButton("w-10 h-10")}
+              <IconButton onClick={handleNext} label="Next" disabled={!hasNext}>
+                <SkipForward className="h-5 w-5" fill="currentColor" />
+              </IconButton>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* ReactPlayer stays mounted */}
+      {/* The audio element stays mounted between songs */}
       <div className="hidden">
         <ReactPlayer
+          key={playerKey}
           ref={playerRef}
-          url={currentSong?.url || ""}
-          playing={status === "playing"} // Redux controls playing
-          controls={true}
+          config={playerConfig}
+          url={songUrl}
+          playing={isPlaying}
+          loop={repeat}
           width="0"
           height="0"
           volume={volume / 100}
-          onProgress={({ playedSeconds }) => setPosition(playedSeconds)}
-          onDuration={(duration) => setPlayerDuration(duration)}
-          onEnded={handleNextSong}
-
+          muted={muted}
+          progressInterval={250}
+          onProgress={({ playedSeconds }) => seekValue === null && setPosition(playedSeconds)}
+          onDuration={setDuration}
+          onEnded={handleEnded}
         />
       </div>
     </>
-
   );
 };
 

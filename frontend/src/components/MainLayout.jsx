@@ -10,7 +10,7 @@ const MainLayout = () => (
       <Navbar/>
       <div className="flex flex-grow h-screen ">
         <Sidebar />
-        <div className="flex-grow overflow-y-auto">
+        <div className="flex-grow overflow-y-auto pb-28">
           <Outlet />
         </div>
       </div>

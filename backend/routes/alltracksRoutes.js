@@ -1,7 +1,9 @@
 const express = require("express");
-const { alltracks } = require("../controllers/alltracksController.js"); // Ensure file name matches exactly
+const { alltracks } = require("../controllers/alltracksController.js");
+const { requireAuth, requireAdmin } = require("../middleware/auth");
 
 const router = express.Router();
 
-router.get("/tracks", alltracks);
+// Every song stored on Cloudinary: admins only.
+router.get("/tracks", requireAuth, requireAdmin, alltracks);
 module.exports = router;

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff } from "lucide-react";
 import { Mail } from 'lucide-react';
 
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { register } from '../redux/slices/userAuth';
 
@@ -14,6 +14,7 @@ const Register = () => {
     });
 
     const dispatch = useDispatch()
+    const navigate = useNavigate()
 
     const [showPassword, setShowPassword] = useState(false);
 
@@ -33,12 +34,17 @@ const Register = () => {
         }
 
         console.log("Dispatching register action with:", formData);
-        dispatch(register(formData));
+        try {
+            await dispatch(register(formData)).unwrap();
+            navigate('/');
+        } catch {
+            // the error toast is shown by the register action
+        }
     };
 
 
     const handleGoogleAuth = () => {
-        window.open(`${API_URL}/auth/login/google/callback`, "_self")
+        window.open(`${API_URL}/auth/login/google`, "_self")
 
     };
 

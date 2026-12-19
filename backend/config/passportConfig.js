@@ -10,16 +10,27 @@ passport.use(new GoogleStrategy({
     callbackURL: "/auth/login/google/callback",
     scope: ["profile", "email"]
 }, async (accessToken, refreshToken, profile, done) => {
-    console.log("profile in passportport config",profile)
     try {
+        const email = profile.emails?.[0]?.value?.toLowerCase();
         let user = await User.findOne({ googleId: profile.id });
 
+        // Someone who registered with a password and now uses Google: link the accounts.
+        if (!user && email) {
+            user = await User.findOne({ email });
+            if (user) {
+                user.googleId = profile.id;
+                if (!user.image) user.image = profile.photos?.[0]?.value;
+                await user.save();
+            }
+        }
+
         if (!user) {
+            if (!email) return done(new Error("Google account has no email"), null);
             user = new User({
                 googleId: profile.id,
                 username: profile.displayName,
-                email: profile.emails[0].value,
-                image: profile.photos[0]?.value
+                email,
+                image: profile.photos?.[0]?.value
             });
             await user.save();
         }
