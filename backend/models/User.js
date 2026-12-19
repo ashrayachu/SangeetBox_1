@@ -2,7 +2,9 @@ const mongoose = require("mongoose");
 
 const UserSchema = new mongoose.Schema(
   {
-    googleId: { type: String, unique: true }, // ✅ Allow multiple null values
+    // sparse: only Google accounts have a googleId; without it, a second
+    // password account would collide on "no googleId".
+    googleId: { type: String, unique: true, sparse: true },
     username: {
       type: String,
       required: true,

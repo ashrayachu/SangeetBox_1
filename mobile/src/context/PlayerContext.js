@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import client from "../api/client";
+import { useAuth } from "./AuthContext";
 import { prefetchLyrics } from "../hooks/useLyrics";
 
 // Expo Go doesn't include the app's background audio service, so lock screen
@@ -17,8 +18,11 @@ export function PlayerProvider({ children }) {
   const [queue, setQueue] = useState([]); // items with { songId, songUrl, title, image, artist, url?, songDetails? }
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [isLoading, setIsLoading] = useState(false);
+  // The tapped song's title/artwork, shown in the player while its audio loads.
+  const [pendingTrack, setPendingTrack] = useState(null);
   const [appError, setError] = useState(null);
   const lockScreenActiveRef = useRef(false);
+  const { user } = useAuth();
 
   // Read playback values straight from the player status instead of copying them
   // into extra state in an effect (that doubled every render and could loop).
@@ -84,10 +88,22 @@ export function PlayerProvider({ children }) {
 
   // `url` / `songDetails` / `title` are optional: when the caller already knows the
   // audio URL (library songs have their Cloudinary URL), the server isn't asked at all.
-  const playTrack = async ({ songId, songUrl, url, songDetails, title, queueItems = null, index = -1 }) => {
+  const playTrack = async ({ songId, songUrl, url, songDetails, title, preview, queueItems = null, index = -1 }) => {
     const requestId = ++playRequestRef.current;
     setError(null);
     setIsLoading(true);
+    const queueItem = Array.isArray(queueItems) && index >= 0 ? queueItems[index] : null;
+    setPendingTrack({
+      songId,
+      title: preview?.title || title || songDetails?.name || queueItem?.title || "Loading song…",
+      artist:
+        preview?.artist ||
+        queueItem?.artist ||
+        (songDetails?.artists || []).map((a) => a.name).filter(Boolean).join(", "),
+      image: preview?.image || queueItem?.image || songDetails?.album?.images?.[0]?.url || null,
+    });
+    // Stop the old song right away so the tap feels immediate.
+    if (!url && status.playing) player.pause();
     try {
       if (Array.isArray(queueItems)) {
         setQueue(queueItems);
@@ -104,7 +120,10 @@ export function PlayerProvider({ children }) {
       const msg = e?.response?.data?.error || e?.response?.data?.message || e?.message || "Failed to play song";
       setError(msg);
     } finally {
-      if (requestId === playRequestRef.current) setIsLoading(false);
+      if (requestId === playRequestRef.current) {
+        setIsLoading(false);
+        setPendingTrack(null);
+      }
     }
   };
 
@@ -115,6 +134,7 @@ export function PlayerProvider({ children }) {
       url: item.url,
       songDetails: item.songDetails,
       title: item.title,
+      preview: { title: item.title, artist: item.artist, image: item.image },
     });
 
   // Prefetch: while a song plays, resolve the next one in the queue so auto-play
@@ -143,6 +163,35 @@ export function PlayerProvider({ children }) {
     const { sec, at, playing } = statusAnchorRef.current;
     return playing ? sec + (Date.now() - at) / 1000 : sec;
   }, [player]);
+
+  // Stop everything and forget the queue (used on logout).
+  const stopAndReset = () => {
+    playRequestRef.current++; // ignore any song still loading
+    finishHandledRef.current = true; // don't auto-play the next song
+    try {
+      player.pause();
+      player.replace(null);
+    } catch (e) {}
+    if (lockScreenActiveRef.current) {
+      try {
+        player.clearLockScreenControls(); // removes the notification / lock screen controls
+      } catch (e) {}
+      lockScreenActiveRef.current = false;
+    }
+    setCurrentSong(null);
+    setPendingTrack(null);
+    setQueue([]);
+    setCurrentIndex(-1);
+    setIsLoading(false);
+    setError(null);
+  };
+
+  // Logging out (or the session expiring) stops playback.
+  const wasLoggedInRef = useRef(!!user);
+  useEffect(() => {
+    if (wasLoggedInRef.current && !user) stopAndReset();
+    wasLoggedInRef.current = !!user;
+  }, [user]);
 
   const togglePlayPause = async () => {
     if (!status.isLoaded) return;
@@ -192,6 +241,7 @@ export function PlayerProvider({ children }) {
   const value = useMemo(
     () => ({
       currentSong,
+      pendingTrack,
       queue,
       currentIndex,
       isPlaying,
@@ -207,7 +257,7 @@ export function PlayerProvider({ children }) {
       playPrev,
       setError,
     }),
-    [currentSong, queue, currentIndex, isPlaying, isLoading, positionMs, durationMs, error]
+    [currentSong, pendingTrack, queue, currentIndex, isPlaying, isLoading, positionMs, durationMs, error, getCurrentTimeSec]
   );
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;

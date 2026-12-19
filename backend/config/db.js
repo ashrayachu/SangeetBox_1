@@ -8,6 +8,9 @@ const connectDB = async () => {
             useUnifiedTopology: true,
         });
         console.log("✅ MongoDB Connected");
+        // Bring existing indexes in line with the schemas (e.g. the sparse googleId index).
+        const User = require("../models/User");
+        await User.syncIndexes().catch((e) => console.error("User index sync failed:", e.message));
     } catch (error) {
         console.error("❌ MongoDB Connection Error:", error);
         process.exit(1);

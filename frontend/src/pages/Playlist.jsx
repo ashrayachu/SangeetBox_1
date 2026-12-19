@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { getPlaylist } from "../redux/slices/getPlaylist";
-import { playSong, setCurrentIndex } from "../redux/slices/playSong";
+import { playItem } from "../utils/playback";
 
 
 import CircularProgress from "@mui/material/CircularProgress";
@@ -41,15 +41,7 @@ const Playlist = () => {
     const title = foundplaylist?.name || "Unknown Playlist";
     const description = foundplaylist?.description || "No description available";
 
-    const handlePlay = (songId, songUrl, index) => {
-        if (status !== "loading") {
-            dispatch(setCurrentIndex(index));
-            dispatch(playSong({ songId, songUrl })).catch((error) => {
-                alert("Error playing the song");
-                console.error("Error playing the song:", error);
-            });
-        }
-    };
+    const handlePlay = (index) => playItem(dispatch, playlist[index], { index });
 
     return (
         <div className="w-full gap-10 min-h-screen bg-black">
@@ -77,7 +69,7 @@ const Playlist = () => {
                             {playlist?.length} songs
                         </p>
                         <button 
-                        onClick={() => handlePlay(playlist[0].track.id, playlist[0].track.external_urls.spotify, 0)}
+                        onClick={() => playlist?.length && handlePlay(0)}
                          className="text-amber-100 text-sm sm:text-base font-medium bg-white/10 hover:bg-white/20 px-4 py-2 rounded-md transition-all">
                             Play
                         </button>
@@ -93,7 +85,7 @@ const Playlist = () => {
                         {playlist.map((result, index) => (
                             <li
                                 key={index}
-                                onClick={() => handlePlay(result.track.id, result.track.external_urls.spotify, index)}
+                                onClick={() => handlePlay(index)}
                             >
                                 <div className={`flex items-center gap-2 w-full hover:bg-neutral-800 cursor-pointer p-2 rounded-lg`}>
                                     <div>

@@ -4,7 +4,7 @@ const Song = require("../models/Song");
 const alltracks = async (req, res) => {
   try {
     // Step 1: Retrieve all songIds from the database
-    const songs = await Song.find({})  
+    const songs = await Song.find({}).sort({ createdAt: -1 }).lean();
     res.json(songs)
   }
   catch(e){

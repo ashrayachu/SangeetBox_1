@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
 import {
   ActivityIndicator,
   Image,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -13,6 +15,7 @@ import MiniPlayer from "../components/MiniPlayer";
 import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { usePlayer } from "../context/PlayerContext";
+import { useCreatePlaylist, usePlaylists } from "../hooks/usePlaylists";
 
 const categories = [
   { id: "trending", title: "Trending", color: "#a52f25" },
@@ -24,11 +27,12 @@ const categories = [
 ];
 
 export default function DashboardScreen({ navigation }) {
-  const { user, logout } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const { currentSong, queue, playTrack, isPlaying } = usePlayer();
-  const [library, setLibrary] = useState([]);
-  const [loadingLibrary, setLoadingLibrary] = useState(true);
-  const [libraryError, setLibraryError] = useState(null);
+  const { data: myPlaylists = [], isLoading: loadingPlaylists } = usePlaylists();
+  const createPlaylist = useCreatePlaylist();
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("trending");
   const [categoryPlaylists, setCategoryPlaylists] = useState([]);
   const [loadingCategory, setLoadingCategory] = useState(true);
@@ -38,22 +42,20 @@ export default function DashboardScreen({ navigation }) {
   const artist = (song.artists || []).map((item) => item.name).filter(Boolean).join(", ");
   const image = song.album?.images?.[0]?.url;
 
-  useEffect(() => {
-    let mounted = true;
-    client.get("/api/tracks")
-      .then((response) => {
-        if (mounted) setLibrary(Array.isArray(response.data) ? response.data : []);
-      })
-      .catch((error) => {
-        if (mounted) {
-          setLibraryError(error?.response?.data?.message || error?.response?.data?.error || "Couldn't load your saved songs.");
-        }
-      })
-      .finally(() => {
-        if (mounted) setLoadingLibrary(false);
-      });
-    return () => { mounted = false; };
-  }, []);
+  const submitPlaylist = () => {
+    const name = newName.trim();
+    if (!name) return;
+    createPlaylist.mutate(
+      { name },
+      {
+        onSuccess: (playlist) => {
+          setNewName("");
+          setCreating(false);
+          navigation.navigate("MyPlaylist", { playlistId: playlist.id });
+        },
+      }
+    );
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -74,36 +76,6 @@ export default function DashboardScreen({ navigation }) {
       });
     return () => { mounted = false; };
   }, [selectedCategory]);
-
-  const toQueueItem = (track) => {
-    const details = track.songDetails || {};
-    const id = track.songId || details.id;
-    return {
-      songId: id,
-      songUrl: details.external_urls?.spotify || (id ? `https://open.spotify.com/track/${id}` : null),
-      title: track.name || details.name || "Unknown song",
-      image: details.album?.images?.[0]?.url,
-      artist: (details.artists || []).map((item) => item.name).filter(Boolean).join(", "),
-      // Library songs are already on Cloudinary, so they can play without asking the server.
-      url: track.cloudinaryUrl,
-      songDetails: details,
-    };
-  };
-
-  const playLibraryTrack = (track, index) => {
-    const queueItems = library.map(toQueueItem).filter((item) => item.songId && item.songUrl);
-    const selected = toQueueItem(track);
-    const queueIndex = queueItems.findIndex((item) => item.songId === selected.songId);
-    playTrack({
-      songId: selected.songId,
-      songUrl: selected.songUrl,
-      url: selected.url,
-      songDetails: selected.songDetails,
-      title: selected.title,
-      queueItems,
-      index: queueIndex >= 0 ? queueIndex : index,
-    });
-  };
 
   const playQueuedTrack = (item, index) => {
     const queueItems = queue.map((track) => ({ ...track }));
@@ -207,32 +179,63 @@ export default function DashboardScreen({ navigation }) {
         )}
 
         <View style={styles.librarySection}>
-          <Text style={styles.sectionTitle}>
-            Your library{!loadingLibrary && library.length ? ` (${library.length})` : ""}
-          </Text>
-          {loadingLibrary ? <ActivityIndicator color="#1db954" style={styles.loader} /> : null}
-          {libraryError ? <Text style={styles.error}>{libraryError}</Text> : null}
-          {!loadingLibrary && !libraryError && library.length === 0 ? (
-            <Text style={styles.emptyLibrary}>Saved songs will appear here after you play them.</Text>
+          <View style={styles.rowBetween}>
+            <Text style={styles.sectionTitle}>Your playlists</Text>
+            <TouchableOpacity onPress={() => setCreating((v) => !v)} hitSlop={10} accessibilityLabel="New playlist">
+              <Ionicons name={creating ? "close" : "add"} size={26} color="#fff" />
+            </TouchableOpacity>
+          </View>
+          {creating ? (
+            <View style={styles.newRow}>
+              <TextInput
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="Playlist name"
+                placeholderTextColor="#777"
+                maxLength={100}
+                autoFocus
+                style={styles.newInput}
+                onSubmitEditing={submitPlaylist}
+                returnKeyType="done"
+              />
+              <TouchableOpacity style={styles.newBtn} onPress={submitPlaylist} disabled={!newName.trim() || createPlaylist.isPending}>
+                <Text style={styles.newBtnText}>Create</Text>
+              </TouchableOpacity>
+            </View>
           ) : null}
-          {!loadingLibrary && library.map((track, index) => {
-            const item = toQueueItem(track);
-            return (
+          {loadingPlaylists ? <ActivityIndicator color="#1db954" style={styles.loader} /> : null}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.playlistRow}>
+            {isAdmin ? (
+              <TouchableOpacity style={styles.playlistCard} onPress={() => navigation.navigate("AllSongs")} accessibilityRole="button">
+                <View style={[styles.playlistArt, styles.adminArt]}>
+                  <Ionicons name="cloud" size={40} color="#fff" />
+                </View>
+                <Text style={styles.songTitle} numberOfLines={1}>All songs</Text>
+                <Text style={styles.songArtist}>Admin · Cloudinary</Text>
+              </TouchableOpacity>
+            ) : null}
+            {myPlaylists.map((p) => (
               <TouchableOpacity
-                key={item.songId || `library-${index}`}
-                style={styles.queueRow}
-                onPress={() => playLibraryTrack(track, index)}
+                key={p.id}
+                style={styles.playlistCard}
+                onPress={() => navigation.navigate("MyPlaylist", { playlistId: p.id })}
                 accessibilityRole="button"
               >
-                {item.image ? <Image source={{ uri: item.image }} style={styles.queueArt} /> : <View style={[styles.queueArt, styles.artPlaceholder]} />}
-                <View style={styles.songMeta}>
-                  <Text style={styles.songTitle} numberOfLines={1}>{item.title}</Text>
-                  <Text style={styles.songArtist} numberOfLines={1}>{item.artist}</Text>
-                </View>
-                <Text style={styles.queueAction}>PLAY</Text>
+                {p.image ? (
+                  <Image source={{ uri: p.image }} style={styles.playlistArt} />
+                ) : (
+                  <View style={[styles.playlistArt, styles.emptyArt]}>
+                    <Ionicons name="musical-notes" size={36} color="#777" />
+                  </View>
+                )}
+                <Text style={styles.songTitle} numberOfLines={1}>{p.name}</Text>
+                <Text style={styles.songArtist}>{p.songCount} {p.songCount === 1 ? "song" : "songs"}</Text>
               </TouchableOpacity>
-            );
-          })}
+            ))}
+          </ScrollView>
+          {!loadingPlaylists && myPlaylists.length === 0 && !creating ? (
+            <Text style={styles.emptyLibrary}>Tap + to create a playlist, then add songs from the player.</Text>
+          ) : null}
         </View>
 
         {queue.length > 0 ? (
@@ -303,5 +306,12 @@ const styles = StyleSheet.create({
   queueSection: { marginTop: 26 },
   queueRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10 },
   queueArt: { width: 48, height: 48, borderRadius: 7, backgroundColor: "#333" },
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
+  newRow: { flexDirection: "row", gap: 10, marginBottom: 12 },
+  newInput: { flex: 1, backgroundColor: "#1d1d1d", color: "#fff", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  newBtn: { backgroundColor: "#1db954", borderRadius: 10, paddingHorizontal: 16, justifyContent: "center" },
+  newBtnText: { color: "#000", fontWeight: "800" },
+  adminArt: { backgroundColor: "#3b5bdb", alignItems: "center", justifyContent: "center" },
+  emptyArt: { alignItems: "center", justifyContent: "center" },
   queueAction: { color: "#1db954", fontSize: 10, fontWeight: "800", letterSpacing: 0.7 },
 });

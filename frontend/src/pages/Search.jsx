@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { searchSongs } from "../redux/slices/searchSong";
-import { playSong } from "../redux/slices/playSong";
+import { playItem } from "../utils/playback";
 
 import { useDispatch, useSelector } from "react-redux";
 import { useParams, Link } from "react-router-dom";
@@ -32,13 +32,7 @@ const Search = () => {
     }, [dispatch, query]);
 
 
-    const handlePlay = (songId, songUrl) => {
-        console.log(songId, songUrl);
-        dispatch(playSong({ songId, songUrl })).catch((error) => {
-            alert("Error playing the song:");
-            console.error("Error playing the song:", error);
-        });
-    };
+    const handlePlay = (track) => playItem(dispatch, track);
 
     return (
         <div className='bg-black min-h-screen flex flex-col w-full'>
@@ -50,7 +44,7 @@ const Search = () => {
                     {tracks.length > 0 ? (
                         tracks.map((result, index) => (
                             <li key={index} className='w-full hover:cursor-pointer'
-                                onClick={() => handlePlay(result.id, result.external_urls.spotify)}>
+                                onClick={() => handlePlay(result)}>
                                 <div className="flex items-center gap-1 w-full hover:bg-neutral-800 p-2 rounded-lg">
                                     <div>
                                         <img src={result.album?.images?.[0]?.url} alt="album cover" className='w-12 h-12' />

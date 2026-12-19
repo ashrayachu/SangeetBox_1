@@ -19,6 +19,7 @@ import Malayalam from "./pages/Malayalam";
 import Hindi from "./pages/Hindi";
 import Kpop from "./pages/Kpop";
 import English from "./pages/English";
+import MyPlaylist from "./pages/MyPlaylist";
 
 
 
@@ -41,6 +42,7 @@ function App() {
       <Route path="/" element={<Home />} />
       <Route path="/search/:query" element={<Search />} />
       <Route path="/playlist/:playlistId" element={<Playlist />} />
+      <Route path="/my-playlist/:playlistId" element={<MyPlaylist />} />
       <Route path="/tracks" element={<AllTracks />} />
       <Route path="/trending" element={<Trending />} />
       <Route path="/tamil" element={<Tamil />} />

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from "lucide-react";
 import { Mail } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { login } from '../redux/slices/userAuth';
 const API_URL = import.meta.env.VITE_API_URL;
@@ -9,8 +9,9 @@ const API_URL = import.meta.env.VITE_API_URL;
 
 const Login = () => {
     const dispatch = useDispatch();
+    const navigate = useNavigate();
+    const [submitting, setSubmitting] = useState(false);
     const [formData, setFormData] = useState({
-        username: '',
         email: '',
         password: '',
     });
@@ -27,17 +28,20 @@ const Login = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (!formData.username || !formData.email || !formData.password) {
-            console.error("Please fill all fields"); // Replace with toast.error if using a toast library
-            return;
+        if (!formData.email || !formData.password) return;
+        setSubmitting(true);
+        try {
+            await dispatch(login(formData)).unwrap();
+            navigate('/');
+        } catch {
+            // the error toast is shown by the login action
+        } finally {
+            setSubmitting(false);
         }
-        console.log("Dispatching login action with:", formData);
-        dispatch(login(formData));
     };
 
     const handleGoogleAuth = () => {
-        window.open(`${API_URL}/auth/login/google/callback`, "_self");
-        // window.open(`http://localhost:5000/auth/login/google/callback`, "_self");
+        window.open(`${API_URL}/auth/login/google`, "_self");
 
     };
 
@@ -60,21 +64,6 @@ const Login = () => {
                 </div>
 
                 <form className="space-y-4" onSubmit={handleSubmit}>
-                    <div>
-                        <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
-                            Full Name
-                        </label>
-                        <input
-                            type="text"
-                            id="username"
-                            name="username"
-                            value={formData.username}
-                            onChange={handleChange}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                            required
-                        />
-                    </div>
-
                     <div>
                         <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
                             Email
@@ -116,9 +105,10 @@ const Login = () => {
 
                     <button
                         type="submit"
-                        className="w-full bg-green-600 hover:bg-green-700 text-white font-medium py-3 px-4 rounded-lg transition-colors"
+                        disabled={submitting}
+                        className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white font-medium py-3 px-4 rounded-lg transition-colors"
                     >
-                        Login
+                        {submitting ? 'Logging in…' : 'Login'}
                     </button>
                 </form>
 

@@ -1,3 +1,9 @@
 @import "tailwindcss";
 
 
+
+/* Player bar slides up when the first song starts */
+@keyframes slideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
