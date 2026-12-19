@@ -16,6 +16,7 @@ const alltracksRoutes = require("./routes/alltracksRoutes");
 const addPlaylistRoutes = require("./routes/addPlaylistRoutes");
 const userAuthRoutes = require("./routes/userAuthRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
+const lyricsRoutes = require("./routes/lyricsRoutes");
 
 
 
@@ -68,6 +69,7 @@ app.use("/api", PlaylistRoutes);
 app.use("/api", alltracksRoutes);
 app.use("/api", addPlaylistRoutes);
 app.use("/api", dashboardRoutes);
+app.use("/api", lyricsRoutes);
 app.use("/auth", userAuthRoutes);
 
 

@@ -29,6 +29,7 @@ const fetchSongDetails = async (songId) => {
       id: track.id,
       name: track.name,
       uri: track.uri,
+      duration_ms: track.duration_ms,
       external_urls: track.external_urls || {
         spotify: `https://open.spotify.com/track/${track.id}`,
       },

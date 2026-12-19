@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import client from "../api/client";
+import { prefetchLyrics } from "../hooks/useLyrics";
 
 // Expo Go doesn't include the app's background audio service, so lock screen
 // controls can't start there. They work in the APK and in development builds.
@@ -124,6 +125,25 @@ export function PlayerProvider({ children }) {
     resolveSong({ songId: next.songId, songUrl: next.songUrl }).catch(() => {});
   }, [queue, currentIndex]);
 
+  // Lyrics are ready before the next song starts.
+  useEffect(() => {
+    const nextId = queue[currentIndex + 1]?.songId;
+    if (nextId) prefetchLyrics(nextId);
+  }, [queue, currentIndex]);
+
+  // The status above only updates every 500 ms. Lyrics read the player's clock
+  // directly; if that read isn't available, extrapolate from the last status update.
+  const statusAnchorRef = useRef({ sec: 0, at: Date.now(), playing: false });
+  statusAnchorRef.current = { sec: status.currentTime || 0, at: Date.now(), playing: !!status.playing };
+  const getCurrentTimeSec = useCallback(() => {
+    try {
+      const sec = player.currentTime;
+      if (typeof sec === "number" && !Number.isNaN(sec)) return sec;
+    } catch (e) {}
+    const { sec, at, playing } = statusAnchorRef.current;
+    return playing ? sec + (Date.now() - at) / 1000 : sec;
+  }, [player]);
+
   const togglePlayPause = async () => {
     if (!status.isLoaded) return;
     if (status.playing) player.pause();
@@ -182,6 +202,7 @@ export function PlayerProvider({ children }) {
       playTrack,
       togglePlayPause,
       seekTo,
+      getCurrentTimeSec,
       playNext,
       playPrev,
       setError,

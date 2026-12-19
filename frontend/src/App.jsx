@@ -5,7 +5,6 @@ import "react-toastify/dist/ReactToastify.css";
 
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 
-import Karaoke from "./components/Karaoke";
 import MainLayout from "./components/MainLayout";
 
 import Home from "./pages/Home";
@@ -41,7 +40,6 @@ function App() {
     <Route element={<MainLayout />}>
       <Route path="/" element={<Home />} />
       <Route path="/search/:query" element={<Search />} />
-      <Route path="/karaoke/:songId" element={<Karaoke />} />
       <Route path="/playlist/:playlistId" element={<Playlist />} />
       <Route path="/tracks" element={<AllTracks />} />
       <Route path="/trending" element={<Trending />} />
