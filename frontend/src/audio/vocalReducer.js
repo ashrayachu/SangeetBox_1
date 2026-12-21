@@ -179,10 +179,18 @@ export function detach(element) {
 export const getGraph = (element) => (element ? graphs.get(element) : null);
 
 // Only audio served with CORS headers can be processed. Songs cached on
-// Cloudinary can; the temporary source link for a brand-new song may not.
+// Cloudinary or Cloudflare R2 can; the temporary source link for a brand-new
+// song may not. VITE_AUDIO_CDN_HOST covers an R2 custom domain.
+const AUDIO_CDN_HOST = (import.meta.env.VITE_AUDIO_CDN_HOST || "").toLowerCase();
+
 export function canProcess(url) {
   try {
-    return new URL(url).hostname.endsWith("cloudinary.com");
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host.endsWith("cloudinary.com") ||
+      host.endsWith(".r2.dev") ||
+      (AUDIO_CDN_HOST !== "" && host === AUDIO_CDN_HOST)
+    );
   } catch {
     return false;
   }
