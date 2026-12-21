@@ -10,8 +10,8 @@ export const libraryTrackToQueueItem = (track) => {
     title: track.name || details.name || "Unknown song",
     image: details.album?.images?.[0]?.url,
     artist: (details.artists || []).map((item) => item.name).filter(Boolean).join(", "),
-    // Already on Cloudinary, so it can play without asking the server.
-    url: track.cloudinaryUrl,
+    // Already stored (Cloudinary or R2), so it can play without asking the server.
+    url: track.url || track.cloudinaryUrl || track.r2Url,
     songDetails: details,
   };
 };

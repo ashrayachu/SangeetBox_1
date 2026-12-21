@@ -3,6 +3,10 @@ const cloudinary = require("../config/cloudinaryConfig");
 const fetchSong = require("../utlis/fetchSong");
 const { fetchSongDetails } = require("../utlis/fetchSongDetails");
 const axios = require("axios");
+const { PassThrough } = require("stream");
+const { isR2Configured } = require("../config/r2Config");
+const { uploadStreamToR2, extFromContentType, songKey } = require("../services/r2Storage");
+const { getPlaybackUrl, useR2 } = require("../utlis/songUrl");
 
 // Spotify track IDs are 22 base-62 characters.
 const SONG_ID_PATTERN = /^[A-Za-z0-9]{22}$/;
@@ -11,9 +15,25 @@ const SONG_ID_PATTERN = /^[A-Za-z0-9]{22}$/;
 // same new song share one job instead of downloading and uploading it twice.
 const inFlight = new Map();
 
-// Download the audio from the source URL and stream it into Cloudinary.
-// (Cloudinary remote-fetch can time out on some CDN URLs.)
-const uploadToCloudinary = async (songId, audioUrl) => {
+const uploadStreamToCloudinary = (songId, stream) =>
+  new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      { resource_type: "video", folder: "songs", public_id: songId, overwrite: true },
+      (error, result) => (error ? reject(error) : resolve(result))
+    );
+    uploadStream.on("error", reject);
+    stream.on("error", reject);
+    stream.pipe(uploadStream);
+  });
+
+// Download the audio once and stream it to every storage target at the same time:
+// Cloudinary + R2 backup by default, or only R2 when AUDIO_SOURCE=r2.
+// (Cloudinary remote-fetch can time out on some CDN URLs, so we stream ourselves.)
+const storeSong = async (songId, audioUrl) => {
+  const toR2 = isR2Configured();
+  // Until R2 is set up, everything keeps going to Cloudinary exactly as before.
+  const toCloudinary = !useR2() || !toR2;
+
   const audioResponse = await axios.get(audioUrl, {
     responseType: "stream",
     timeout: 120000,
@@ -27,19 +47,54 @@ const uploadToCloudinary = async (songId, audioUrl) => {
     validateStatus: (s) => s >= 200 && s < 400,
   });
 
-  return new Promise((resolve, reject) => {
-    const uploadStream = cloudinary.uploader.upload_stream(
-      { resource_type: "video", folder: "songs", public_id: songId, overwrite: true },
-      (error, result) => {
-        if (error) return reject(error);
-        resolve(result);
-      }
-    );
+  const source = audioResponse.data;
+  const contentType = audioResponse.headers["content-type"];
+  const branches = [];
 
-    audioResponse.data.on("error", reject);
-    uploadStream.on("error", reject);
-    audioResponse.data.pipe(uploadStream);
-  });
+  // Each target reads its own copy of the one download.
+  const branch = (run) => {
+    const pass = new PassThrough();
+    source.pipe(pass);
+    branches.push(pass);
+    return run(pass).catch((error) => {
+      // A failed target stops reading; drain its copy so the other target isn't stalled.
+      source.unpipe(pass);
+      pass.resume();
+      throw error;
+    });
+  };
+
+  const cloudinaryJob = toCloudinary
+    ? branch((stream) => uploadStreamToCloudinary(songId, stream))
+    : Promise.resolve(null);
+  const r2Job = toR2
+    ? branch((stream) =>
+        uploadStreamToR2(songKey(songId, extFromContentType(contentType)), stream, contentType)
+      )
+    : Promise.resolve(null);
+
+  source.on("error", (error) => branches.forEach((pass) => pass.destroy(error)));
+
+  const [cloudinaryResult, r2Result] = await Promise.allSettled([cloudinaryJob, r2Job]);
+
+  if (cloudinaryResult.status === "rejected") {
+    console.log(`Cloudinary upload failed for ${songId}:`, cloudinaryResult.reason?.message || cloudinaryResult.reason);
+  }
+  if (r2Result.status === "rejected") {
+    console.log(`R2 upload failed for ${songId}:`, r2Result.reason?.message || r2Result.reason);
+  }
+
+  const update = {};
+  if (cloudinaryResult.status === "fulfilled" && cloudinaryResult.value) {
+    update.cloudinaryUrl = cloudinaryResult.value.secure_url;
+  }
+  if (r2Result.status === "fulfilled" && r2Result.value) {
+    update.r2Key = r2Result.value.key;
+    update.r2Url = r2Result.value.url;
+    update.backedUpAt = new Date();
+  }
+  if (!update.cloudinaryUrl && !update.r2Url) throw new Error("No storage upload succeeded");
+  return update;
 };
 
 // Resolve a playable source URL for a song that isn't cached yet, then upload it
@@ -55,23 +110,28 @@ const resolveNewSong = (songId) => {
       if (!songDetails) throw new Error("Failed to fetch song details");
       if (!audioUrl) throw new Error("Failed to fetch song audio");
 
-      // Background upload: only a permanent Cloudinary URL is ever saved. If the
-      // upload fails nothing is stored, so a later play simply tries again.
-      uploadToCloudinary(songId, audioUrl)
-        .then((result) =>
+      // Background upload: only permanent storage URLs are ever saved. If every
+      // upload fails nothing is stored, so a later play simply tries again. A song
+      // missing its R2 copy is picked up by `npm run backup:r2`.
+      storeSong(songId, audioUrl)
+        .then((stored) =>
           Song.findOneAndUpdate(
             { songId },
             {
               songId,
               name: songName || songDetails.name || "Unknown song",
-              cloudinaryUrl: result.secure_url,
               songDetails,
+              ...stored,
             },
             { upsert: true, new: true, setDefaultsOnInsert: true }
+          ).then(() => stored)
+        )
+        .then((stored) =>
+          console.log(
+            `Cached song ${songId} on ${[stored.cloudinaryUrl && "Cloudinary", stored.r2Url && "R2"].filter(Boolean).join(" + ")}`
           )
         )
-        .then(() => console.log(`Cached song ${songId} on Cloudinary`))
-        .catch((error) => console.log(`Cloudinary upload failed for ${songId}:`, error.message || error))
+        .catch((error) => console.log(`Storing song ${songId} failed:`, error.message || error))
         .finally(() => inFlight.delete(songId));
 
       return { audioUrl, songName: songName || songDetails.name, songDetails };
@@ -95,12 +155,14 @@ const playSong = async (req, res) => {
 
   try {
     const existingSong = await Song.findOne({ songId });
-    if (existingSong) {
+    const storedUrl = getPlaybackUrl(existingSong);
+    if (storedUrl) {
       return res.json({
         songId,
         name: existingSong.name,
-        url: existingSong.cloudinaryUrl,
+        url: storedUrl,
         songDetails: existingSong.songDetails,
+        // "Permanently cached" (Cloudinary or R2); clients rely on this flag.
         cloudinary: true,
       });
     }

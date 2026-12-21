@@ -1,5 +1,10 @@
 {
+  "scripts": {
+    "backup:r2": "node scripts/backupToR2.js"
+  },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/lib-storage": "^3.1194.0",
     "axios": "^1.7.9",
     "bcryptjs": "^3.0.2",
     "cloudinary": "^2.5.1",
