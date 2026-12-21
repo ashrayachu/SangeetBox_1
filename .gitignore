@@ -1,2 +1,5 @@
 *.env
 
+
+# Dependencies (reinstall with npm install)
+node_modules/
