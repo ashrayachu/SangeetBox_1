@@ -23,6 +23,7 @@ import LyricsPanel from "./LyricsPanel";
 import AddToPlaylistMenu from "./AddToPlaylistMenu";
 import { prefetchLyrics } from "../hooks/useLyrics";
 import { attach, canProcess, detach, ensureAudioContext, getGraph, isWired } from "../audio/vocalReducer";
+import { useStems } from "../hooks/useStems";
 import { playItem } from "../utils/playback";
 
 const FALLBACK_ART =
@@ -192,9 +193,44 @@ const MusicPlayer = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, [currentSong, dispatch]);
 
-  // ---- Karaoke: turn the vocals down (see audio/vocalReducer.js) ----
+  // ---- Karaoke ----
+  // Best: the AI instrumental (Demucs on the server, see hooks/useStems.js); turning
+  // Karaoke on switches playback to it. Until it's ready (or if it failed) the
+  // browser vocal reducer (audio/vocalReducer.js) turns the vocals down instead.
   const songUrl = currentSong?.url || "";
-  const processable = canProcess(songUrl);
+  const songId = currentSong?.songId;
+  const { stems, requestStems } = useStems(songId, currentSong?.stems);
+  const aiReady = stems.status === "ready" && !!stems.instrumentalUrl;
+  const useInstrumental = karaokeOn && aiReady;
+  const playUrl = useInstrumental ? stems.instrumentalUrl : songUrl;
+  const processable = canProcess(playUrl);
+
+  // With Karaoke on, ask the server for the AI instrumental of each song that
+  // doesn't have one yet (a failed one is only retried when Karaoke is toggled).
+  useEffect(() => {
+    if (karaokeOn && songId && stems.status === "none") requestStems();
+    // requestStems is a new function each render; adding it would re-send the request
+    // on every render (e.g. after a 409 for a song not on Cloudinary yet).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [karaokeOn, songId, stems.status]);
+
+  // Switching between the original and the instrumental keeps the place in the song.
+  const positionRef = useRef(0);
+  positionRef.current = position;
+  const pendingSeekRef = useRef(null);
+  const prevPlayRef = useRef({ songId: null, url: "" });
+  useEffect(() => {
+    const prev = prevPlayRef.current;
+    if (prev.songId && prev.songId === songId && prev.url && prev.url !== playUrl) {
+      pendingSeekRef.current = positionRef.current;
+    }
+    prevPlayRef.current = { songId, url: playUrl };
+  }, [playUrl, songId]);
+  const handleReady = () => {
+    if (pendingSeekRef.current === null) return;
+    playerRef.current?.seekTo(pendingSeekRef.current, "seconds");
+    pendingSeekRef.current = null;
+  };
   const getMediaElement = () => {
     const el = playerRef.current?.getInternalPlayer?.();
     return el instanceof HTMLMediaElement ? el : null;
@@ -215,11 +251,12 @@ const MusicPlayer = () => {
       detach(el);
       setPlayerKey((k) => k + 1);
     }
-  }, [songUrl]);
+  }, [playUrl]);
 
   // Apply the karaoke switch and vocal level to the current audio element.
+  // Playing the AI instrumental needs no extra processing.
   useEffect(() => {
-    if (!songUrl) return undefined;
+    if (!playUrl) return undefined;
     let timer;
     let tries = 0;
     const apply = () => {
@@ -228,7 +265,7 @@ const MusicPlayer = () => {
         if (tries++ < 25) timer = setTimeout(apply, 200); // player still mounting
         return;
       }
-      if (karaokeOn && processable) {
+      if (karaokeOn && processable && !useInstrumental) {
         const graph = attach(el);
         graph?.setVocalLevel(vocalLevel / 100);
         graph?.setEnabled(true);
@@ -238,11 +275,14 @@ const MusicPlayer = () => {
     };
     apply();
     return () => clearTimeout(timer);
-  }, [karaokeOn, vocalLevel, songUrl, processable, playerKey]);
+  }, [karaokeOn, vocalLevel, playUrl, processable, useInstrumental, playerKey]);
 
   const handleToggleKaraoke = () => {
     ensureAudioContext(); // must start inside the click (browser autoplay rules)
-    setKaraokeOn((on) => !on);
+    const next = !karaokeOn;
+    setKaraokeOn(next);
+    // Turning it on again retries a failed AI separation (the server limits retries).
+    if (next && stems.status === "failed" && stems.retryable) requestStems();
   };
   const handleVocalLevel = (level) => {
     setVocalLevel(level);
@@ -362,7 +402,9 @@ const MusicPlayer = () => {
                   getTimeSec={getTimeSec}
                   onSeek={seekToSeconds}
                   vocal={{
-                    available: processable,
+                    available: processable || aiReady,
+                    aiStatus: stems.status,
+                    aiActive: useInstrumental,
                     enabled: karaokeOn,
                     level: vocalLevel,
                     onToggle: handleToggleKaraoke,
@@ -474,7 +516,7 @@ const MusicPlayer = () => {
           key={playerKey}
           ref={playerRef}
           config={playerConfig}
-          url={songUrl}
+          url={playUrl}
           playing={isPlaying}
           loop={repeat}
           width="0"
@@ -484,6 +526,7 @@ const MusicPlayer = () => {
           progressInterval={250}
           onProgress={({ playedSeconds }) => seekValue === null && setPosition(playedSeconds)}
           onDuration={setDuration}
+          onReady={handleReady}
           onEnded={handleEnded}
         />
       </div>

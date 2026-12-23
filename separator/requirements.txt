@@ -1,0 +1,8 @@
+# For the optional local quality test (local_test.py) on your PC only.
+# The Hugging Face Space installs its own packages (see hf-space/).
+# Install torch from the CPU index first, see README.md. Demucs 4.0.1 needs torchaudio < 2.1.
+torch==2.0.1
+torchaudio==2.0.2
+numpy<2
+demucs==4.0.1
+requests>=2.31

@@ -11,6 +11,10 @@ const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreCl
 
 const PlayerContext = createContext(null);
 
+// AI karaoke status of the current song (see backend services/stemService.js).
+const NO_STEMS = { status: "none", instrumentalUrl: null, retryable: true };
+const stemsPending = (status) => status === "queued" || status === "processing";
+
 export function PlayerProvider({ children }) {
   const player = useAudioPlayer(null, { updateInterval: 500 });
   const status = useAudioPlayerStatus(player);
@@ -23,6 +27,15 @@ export function PlayerProvider({ children }) {
   const [appError, setError] = useState(null);
   const lockScreenActiveRef = useRef(false);
   const { user } = useAuth();
+
+  // Karaoke: play the AI instrumental (vocals removed on the server) instead of the
+  // original. It stays on across songs; each song's instrumental is requested as needed.
+  const [karaokeOn, setKaraokeOn] = useState(false);
+  const karaokeRef = useRef(false);
+  const [stems, setStems] = useState(NO_STEMS);
+  const [stemsError, setStemsError] = useState(null);
+  const stemsSongRef = useRef(null); // the songId that `stems` belongs to
+  const loadedUrlRef = useRef(null); // the URL the player is currently playing
 
   // Read playback values straight from the player status instead of copying them
   // into extra state in an effect (that doubled every render and could loop).
@@ -42,6 +55,7 @@ export function PlayerProvider({ children }) {
   }, []);
 
   const loadAndPlayUrl = async (url, data) => {
+    loadedUrlRef.current = url;
     player.replace({ uri: url });
     player.play();
     // Show the song in the notification / lock screen. On Android this also keeps
@@ -113,8 +127,13 @@ export function PlayerProvider({ children }) {
         ? { songId, url, songDetails: songDetails || {}, name: title || songDetails?.name }
         : await resolveSong({ songId, songUrl });
       if (requestId !== playRequestRef.current) return;
+      const songStems = data.stems || NO_STEMS;
+      stemsSongRef.current = songId;
+      setStems(songStems);
+      setStemsError(null);
+      const useInstrumental = karaokeRef.current && songStems.status === "ready" && songStems.instrumentalUrl;
       setCurrentSong(data);
-      await loadAndPlayUrl(data.url, data);
+      await loadAndPlayUrl(useInstrumental ? songStems.instrumentalUrl : data.url, data);
     } catch (e) {
       if (requestId !== playRequestRef.current) return;
       const msg = e?.response?.data?.error || e?.response?.data?.message || e?.message || "Failed to play song";
@@ -180,6 +199,9 @@ export function PlayerProvider({ children }) {
     }
     setCurrentSong(null);
     setPendingTrack(null);
+    stemsSongRef.current = null;
+    loadedUrlRef.current = null;
+    setStems(NO_STEMS);
     setQueue([]);
     setCurrentIndex(-1);
     setIsLoading(false);
@@ -192,6 +214,81 @@ export function PlayerProvider({ children }) {
     if (wasLoggedInRef.current && !user) stopAndReset();
     wasLoggedInRef.current = !!user;
   }, [user]);
+
+  // ---- Karaoke ----
+  // start = true asks the server to separate the song (POST), otherwise just reads the status.
+  const loadStems = async (songId, start) => {
+    try {
+      const res = start ? await client.post(`/api/stems/${songId}`) : await client.get(`/api/stems/${songId}`);
+      if (stemsSongRef.current === songId) {
+        setStems(res.data);
+        setStemsError(null);
+      }
+    } catch (e) {
+      if (start && stemsSongRef.current === songId) {
+        setStemsError(e?.response?.data?.error || "AI karaoke isn't available right now");
+      }
+    }
+  };
+
+  // With Karaoke on, request the instrumental for a song that has none yet.
+  useEffect(() => {
+    const songId = currentSong?.songId;
+    if (karaokeOn && songId && stemsSongRef.current === songId && stems.status === "none") loadStems(songId, true);
+  }, [karaokeOn, currentSong?.songId, stems.status]);
+
+  // While the server is working on it, check every 5 s.
+  useEffect(() => {
+    const songId = currentSong?.songId;
+    if (!songId || !stemsPending(stems.status)) return undefined;
+    const timer = setInterval(() => loadStems(songId, false), 5000);
+    return () => clearInterval(timer);
+  }, [currentSong?.songId, stems.status]);
+
+  // Switch between the original and the instrumental, keeping the place in the song.
+  useEffect(() => {
+    if (!currentSong?.url || isLoading) return undefined;
+    const instrumental = stems.status === "ready" ? stems.instrumentalUrl : null;
+    const wanted = karaokeOn && instrumental ? instrumental : currentSong.url;
+    if (!loadedUrlRef.current || wanted === loadedUrlRef.current) return undefined;
+
+    let resumeAt = 0;
+    let wasPlaying = false;
+    try {
+      resumeAt = player.currentTime || 0;
+      wasPlaying = !!player.playing;
+    } catch (e) {}
+    loadedUrlRef.current = wanted;
+    player.replace({ uri: wanted });
+    if (wasPlaying) player.play();
+
+    // Seek once the new source has loaded (checked every 150 ms, up to ~6 s).
+    let tries = 0;
+    let timer = null;
+    const seekWhenLoaded = () => {
+      let loaded = false;
+      try {
+        loaded = player.isLoaded && player.duration > 0;
+      } catch (e) {}
+      if (loaded) {
+        player.seekTo(resumeAt).catch?.(() => {});
+      } else if (tries++ < 40) {
+        timer = setTimeout(seekWhenLoaded, 150);
+      }
+    };
+    if (resumeAt > 0.5) timer = setTimeout(seekWhenLoaded, 150);
+    return () => clearTimeout(timer);
+  }, [karaokeOn, stems.status, stems.instrumentalUrl, currentSong?.url, isLoading]);
+
+  const toggleKaraoke = () => {
+    const next = !karaokeRef.current;
+    karaokeRef.current = next;
+    setKaraokeOn(next);
+    setStemsError(null);
+    const songId = currentSong?.songId;
+    // Turning it on again retries a failed separation (the server limits retries).
+    if (next && songId && stems.status === "failed" && stems.retryable) loadStems(songId, true);
+  };
 
   const togglePlayPause = async () => {
     if (!status.isLoaded) return;
@@ -256,8 +353,26 @@ export function PlayerProvider({ children }) {
       playNext,
       playPrev,
       setError,
+      karaokeOn,
+      stems,
+      stemsError,
+      toggleKaraoke,
     }),
-    [currentSong, pendingTrack, queue, currentIndex, isPlaying, isLoading, positionMs, durationMs, error, getCurrentTimeSec]
+    [
+      currentSong,
+      pendingTrack,
+      queue,
+      currentIndex,
+      isPlaying,
+      isLoading,
+      positionMs,
+      durationMs,
+      error,
+      getCurrentTimeSec,
+      karaokeOn,
+      stems,
+      stemsError,
+    ]
   );
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;

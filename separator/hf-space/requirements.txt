@@ -1,0 +1,13 @@
+# Gradio and the "spaces" package come with the ZeroGPU Space.
+torch
+torchaudio
+requests>=2.31
+# demucs 4.0.1's own dependencies (demucs itself is installed with --no-deps
+# in app.py, because its torch < 2.1 pin doesn't work on ZeroGPU).
+dora-search
+einops
+julius>=0.2.3
+lameenc>=1.2
+openunmix
+pyyaml
+tqdm
