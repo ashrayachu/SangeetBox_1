@@ -26,6 +26,10 @@ export default function NowPlayingScreen({ navigation }) {
     queue,
     currentIndex,
     error,
+    karaokeOn,
+    stems,
+    stemsError,
+    toggleKaraoke,
   } = useNowPlaying();
   const [showLyrics, setShowLyrics] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -45,6 +49,16 @@ export default function NowPlayingScreen({ navigation }) {
   const hasNext = currentIndex >= 0 && currentIndex < queue.length - 1;
   const hasPrev = currentIndex > 0;
   const onPrev = () => (positionMs > 3000 || !hasPrev ? seekTo(0) : playPrev());
+
+  // Karaoke status line: the AI instrumental replaces the original once it's ready.
+  const stemsPending = stems.status === "queued" || stems.status === "processing";
+  let karaokeStatus = null;
+  if (karaokeOn) {
+    if (stemsError) karaokeStatus = stemsError;
+    else if (stems.status === "ready") karaokeStatus = "AI vocals removed";
+    else if (stemsPending || stems.status === "none") karaokeStatus = "Preparing AI karaoke…";
+    else if (stems.status === "failed") karaokeStatus = "AI karaoke failed for this song";
+  }
 
   return (
     <View style={styles.container}>
@@ -101,6 +115,28 @@ export default function NowPlayingScreen({ navigation }) {
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
+          <View style={styles.karaokeRow}>
+            <TouchableOpacity
+              onPress={toggleKaraoke}
+              disabled={!currentSong || isLoading}
+              style={[styles.karaokeBtn, karaokeOn && styles.karaokeBtnOn]}
+              accessibilityLabel={karaokeOn ? "Turn karaoke off" : "Turn karaoke on"}
+            >
+              <Ionicons name="mic-off" size={14} color={karaokeOn ? "#000" : "#fff"} />
+              <Text style={[styles.karaokeText, karaokeOn && styles.karaokeTextOn]}>
+                Karaoke {karaokeOn ? "on" : "off"}
+              </Text>
+            </TouchableOpacity>
+            {karaokeStatus ? (
+              <View style={styles.karaokeStatusRow}>
+                {karaokeOn && stems.status !== "ready" && stems.status !== "failed" && !stemsError ? (
+                  <ActivityIndicator size="small" color="#1db954" />
+                ) : null}
+                <Text style={styles.karaokeStatus} numberOfLines={1}>{karaokeStatus}</Text>
+              </View>
+            ) : null}
+          </View>
+
           <SeekBar positionMs={isLoading ? 0 : positionMs} durationMs={isLoading ? 0 : durationMs} onSeek={seekTo} disabled={isLoading} />
 
           <View style={styles.controls}>
@@ -155,6 +191,22 @@ const styles = StyleSheet.create({
   artist: { color: "rgba(255,255,255,0.7)", fontSize: 15, marginTop: 4 },
   loadingText: { color: "#1db954" },
   error: { color: "#ff6b6b", marginBottom: 8 },
+  karaokeRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
+  karaokeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.4)",
+  },
+  karaokeBtnOn: { backgroundColor: "#1db954", borderColor: "#1db954" },
+  karaokeText: { color: "#fff", fontSize: 13, fontWeight: "700" },
+  karaokeTextOn: { color: "#000" },
+  karaokeStatusRow: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1 },
+  karaokeStatus: { color: "#1db954", fontSize: 13, flexShrink: 1 },
   controls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14 },
   playBtn: { width: 70, height: 70, borderRadius: 35, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
   empty: { color: "#aaa", fontSize: 16 },

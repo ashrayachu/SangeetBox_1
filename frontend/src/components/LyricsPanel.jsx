@@ -9,7 +9,8 @@ const pill = (active) =>
 
 // Time-synced lyrics for the current song, with karaoke vocal control.
 // `getTimeSec` must read the audio element's clock directly; `onSeek(seconds)`
-// jumps the player to a line. `vocal` = { available, enabled, level, onToggle, onLevel }.
+// jumps the player to a line. `vocal` = { available, enabled, level, onToggle, onLevel, aiStatus, aiActive }
+// (aiStatus: the AI instrumental's status; aiActive: the instrumental is playing).
 function LyricsPanel({ songId, getTimeSec, onSeek, vocal }) {
   const { loading, lyrics, error } = useLyrics(songId);
   const [offsetMs, changeOffset] = useLyricsOffset(songId);
@@ -87,7 +88,12 @@ function LyricsPanel({ songId, getTimeSec, onSeek, vocal }) {
             >
               Karaoke {vocal.enabled && vocal.available ? "on" : "off"}
             </button>
-            {vocal.available && vocal.enabled && (
+            {/* AI instrumental playing: the vocals are already removed, no slider needed */}
+            {vocal.enabled && vocal.aiActive && <span className="text-green-500">AI vocals removed</span>}
+            {vocal.enabled && (vocal.aiStatus === "queued" || vocal.aiStatus === "processing") && (
+              <span className="text-green-500 animate-pulse">Preparing AI karaoke…</span>
+            )}
+            {vocal.available && vocal.enabled && !vocal.aiActive && (
               <>
                 <span>Vocals</span>
                 <Slider
