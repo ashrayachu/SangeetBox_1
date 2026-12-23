@@ -3,9 +3,8 @@ const cloudinary = require("../config/cloudinaryConfig");
 const fetchSong = require("../utlis/fetchSong");
 const { fetchSongDetails } = require("../utlis/fetchSongDetails");
 const axios = require("axios");
-
-// Spotify track IDs are 22 base-62 characters.
-const SONG_ID_PATTERN = /^[A-Za-z0-9]{22}$/;
+const { isValidSongId } = require("../utlis/songId");
+const { stemsView, requestStems } = require("../services/stemService");
 
 // Songs being fetched/uploaded right now, keyed by songId. Concurrent plays of the
 // same new song share one job instead of downloading and uploading it twice.
@@ -70,7 +69,13 @@ const resolveNewSong = (songId) => {
             { upsert: true, new: true, setDefaultsOnInsert: true }
           )
         )
-        .then(() => console.log(`Cached song ${songId} on Cloudinary`))
+        .then(() => {
+          console.log(`Cached song ${songId} on Cloudinary`);
+          // Optionally prepare the AI karaoke track right away (more load on the separator).
+          if (process.env.STEMS_AUTO === "true") {
+            requestStems(songId).catch((error) => console.log(`Auto stems failed for ${songId}:`, error.message));
+          }
+        })
         .catch((error) => console.log(`Cloudinary upload failed for ${songId}:`, error.message || error))
         .finally(() => inFlight.delete(songId));
 
@@ -89,7 +94,7 @@ const playSong = async (req, res) => {
   // songUrl from the client is ignored; the Spotify link is built from songId.
   const { songId } = req.body || {};
 
-  if (typeof songId !== "string" || !SONG_ID_PATTERN.test(songId)) {
+  if (!isValidSongId(songId)) {
     return res.status(400).json({ error: "Invalid songId" });
   }
 
@@ -102,6 +107,7 @@ const playSong = async (req, res) => {
         url: existingSong.cloudinaryUrl,
         songDetails: existingSong.songDetails,
         cloudinary: true,
+        stems: stemsView(existingSong),
       });
     }
 
@@ -112,6 +118,7 @@ const playSong = async (req, res) => {
       url: audioUrl,
       songDetails,
       cloudinary: false,
+      stems: stemsView(null),
     });
   } catch (error) {
     console.log(`Failed to play song ${songId}:`, error.message || error);

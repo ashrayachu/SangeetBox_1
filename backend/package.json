@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@gradio/client": "^2.9.0",
     "axios": "^1.7.9",
     "bcryptjs": "^3.0.2",
     "cloudinary": "^2.5.1",
