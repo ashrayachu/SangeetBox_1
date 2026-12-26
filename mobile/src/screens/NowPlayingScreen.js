@@ -30,6 +30,10 @@ export default function NowPlayingScreen({ navigation }) {
     stems,
     stemsError,
     toggleKaraoke,
+    remoteMode,
+    remoteLabel,
+    remote,
+    playHere,
   } = useNowPlaying();
   const [showLyrics, setShowLyrics] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -46,8 +50,12 @@ export default function NowPlayingScreen({ navigation }) {
     );
   }
 
-  const hasNext = currentIndex >= 0 && currentIndex < queue.length - 1;
-  const hasPrev = currentIndex > 0;
+  // While another device plays, this screen is a remote: play/pause control that
+  // device, "Play on this phone" moves the song here. Lyrics, karaoke and the
+  // queue buttons need the song playing here.
+  const local = !remoteMode;
+  const hasNext = local && currentIndex >= 0 && currentIndex < queue.length - 1;
+  const hasPrev = local && currentIndex > 0;
   const onPrev = () => (positionMs > 3000 || !hasPrev ? seekTo(0) : playPrev());
 
   // Karaoke status line: the AI instrumental replaces the original once it's ready.
@@ -71,13 +79,13 @@ export default function NowPlayingScreen({ navigation }) {
             <Ionicons name="chevron-down" size={30} color="#fff" />
           </TouchableOpacity>
           <Text style={styles.headerText}>NOW PLAYING</Text>
-          <TouchableOpacity onPress={() => setShowLyrics((v) => !v)} hitSlop={10}>
-            <Ionicons name="mic" size={24} color={showLyrics ? "#1db954" : "#fff"} />
+          <TouchableOpacity onPress={() => setShowLyrics((v) => !v)} hitSlop={10} disabled={!local}>
+            <Ionicons name="mic" size={24} color={!local ? "#666" : showLyrics ? "#1db954" : "#fff"} />
           </TouchableOpacity>
         </View>
 
         <View style={styles.middle}>
-          {showLyrics && currentSong && !isLoading ? (
+          {showLyrics && local && currentSong && !isLoading ? (
             <View style={styles.lyrics}>
               <LyricsView songId={currentSong.songId} getTimeSec={getCurrentTimeSec} onSeek={seekTo} />
             </View>
@@ -105,16 +113,30 @@ export default function NowPlayingScreen({ navigation }) {
             </View>
             <TouchableOpacity
               onPress={() => setSheetOpen(true)}
-              disabled={!currentSong || isLoading}
+              disabled={!local || !currentSong || isLoading}
               hitSlop={10}
               accessibilityLabel="Add to playlist"
             >
-              <Ionicons name="add-circle-outline" size={30} color={currentSong && !isLoading ? "#fff" : "#666"} />
+              <Ionicons name="add-circle-outline" size={30} color={local && currentSong && !isLoading ? "#fff" : "#666"} />
             </TouchableOpacity>
           </View>
 
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {error && local ? <Text style={styles.error}>{error}</Text> : null}
 
+          {remoteMode ? (
+            <View style={styles.remoteRow}>
+              <View style={styles.remoteLabelRow}>
+                <Ionicons name="volume-medium" size={16} color="#1db954" />
+                <Text style={styles.remoteLabel} numberOfLines={1}>{remoteLabel}</Text>
+              </View>
+              {!remote?.thisDevice ? (
+                <TouchableOpacity onPress={playHere} style={styles.playHereBtn} accessibilityLabel="Play on this phone">
+                  <Ionicons name="phone-portrait-outline" size={14} color="#000" />
+                  <Text style={styles.playHereText}>Play here</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : (
           <View style={styles.karaokeRow}>
             <TouchableOpacity
               onPress={toggleKaraoke}
@@ -136,15 +158,21 @@ export default function NowPlayingScreen({ navigation }) {
               </View>
             ) : null}
           </View>
+          )}
 
-          <SeekBar positionMs={isLoading ? 0 : positionMs} durationMs={isLoading ? 0 : durationMs} onSeek={seekTo} disabled={isLoading} />
+          <SeekBar
+            positionMs={isLoading ? 0 : positionMs}
+            durationMs={isLoading ? 0 : durationMs}
+            onSeek={seekTo}
+            disabled={isLoading || !local}
+          />
 
           <View style={styles.controls}>
-            <TouchableOpacity onPress={() => seekTo(Math.max(0, positionMs - 10000))} disabled={isLoading} hitSlop={8}>
-              <Ionicons name="play-back" size={26} color="#fff" />
+            <TouchableOpacity onPress={() => seekTo(Math.max(0, positionMs - 10000))} disabled={isLoading || !local} hitSlop={8}>
+              <Ionicons name="play-back" size={26} color={local ? "#fff" : "#666"} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={onPrev} disabled={isLoading} hitSlop={8}>
-              <Ionicons name="play-skip-back" size={32} color="#fff" />
+            <TouchableOpacity onPress={onPrev} disabled={isLoading || !local} hitSlop={8}>
+              <Ionicons name="play-skip-back" size={32} color={local ? "#fff" : "#666"} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.playBtn} onPress={togglePlayPause} disabled={isLoading}>
               {isLoading ? (
@@ -156,8 +184,8 @@ export default function NowPlayingScreen({ navigation }) {
             <TouchableOpacity onPress={playNext} disabled={!hasNext || isLoading} hitSlop={8}>
               <Ionicons name="play-skip-forward" size={32} color={hasNext ? "#fff" : "#666"} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => seekTo(Math.min(durationMs, positionMs + 10000))} disabled={isLoading} hitSlop={8}>
-              <Ionicons name="play-forward" size={26} color="#fff" />
+            <TouchableOpacity onPress={() => seekTo(Math.min(durationMs, positionMs + 10000))} disabled={isLoading || !local} hitSlop={8}>
+              <Ionicons name="play-forward" size={26} color={local ? "#fff" : "#666"} />
             </TouchableOpacity>
           </View>
         </View>
@@ -207,6 +235,19 @@ const styles = StyleSheet.create({
   karaokeTextOn: { color: "#000" },
   karaokeStatusRow: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1 },
   karaokeStatus: { color: "#1db954", fontSize: 13, flexShrink: 1 },
+  remoteRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 },
+  remoteLabelRow: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1 },
+  remoteLabel: { color: "#1db954", fontSize: 14, fontWeight: "700", flexShrink: 1 },
+  playHereBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#1db954",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 16,
+  },
+  playHereText: { color: "#000", fontSize: 13, fontWeight: "700" },
   controls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14 },
   playBtn: { width: 70, height: 70, borderRadius: 35, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
   empty: { color: "#aaa", fontSize: 16 },

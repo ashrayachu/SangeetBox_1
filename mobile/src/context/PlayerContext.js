@@ -1,9 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import Constants, { ExecutionEnvironment } from "expo-constants";
+import { useQueryClient } from "@tanstack/react-query";
 import client from "../api/client";
 import { useAuth } from "./AuthContext";
 import { prefetchLyrics } from "../hooks/useLyrics";
+import { usePlaybackSync } from "./usePlaybackSync";
 
 // Expo Go doesn't include the app's background audio service, so lock screen
 // controls can't start there. They work in the APK and in development builds.
@@ -25,8 +27,28 @@ export function PlayerProvider({ children }) {
   // The tapped song's title/artwork, shown in the player while its audio loads.
   const [pendingTrack, setPendingTrack] = useState(null);
   const [appError, setError] = useState(null);
+  // A short message shown in the mini player for a few seconds (e.g. a skipped song).
+  const [notice, setNotice] = useState(null);
+  const noticeTimerRef = useRef(null);
+  const showNotice = (message) => {
+    setNotice(message);
+    clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 4000);
+  };
   const lockScreenActiveRef = useRef(false);
   const { user } = useAuth();
+  // Latest queue, readable inside async play code (state there can be a render behind).
+  const queueRef = useRef([]);
+  const indexRef = useRef(-1);
+  queueRef.current = queue;
+  indexRef.current = currentIndex;
+  // Which list the queue came from (e.g. "playlist:<id>"), so pages of that list
+  // loaded later by scrolling are added to the queue too (syncQueue).
+  const queueSourceRef = useRef(null);
+  // Songs that couldn't be played in a row; a song that plays resets it.
+  const failedInARowRef = useRef(0);
+  // Called when a song can't be played; set below (it needs playQueueItem).
+  const onFailureRef = useRef(null);
 
   // Karaoke: play the AI instrumental (vocals removed on the server) instead of the
   // original. It stays on across songs; each song's instrumental is requested as needed.
@@ -100,9 +122,24 @@ export function PlayerProvider({ children }) {
     return data;
   };
 
+  // Seek once the loaded source is ready (checked every 150 ms, up to ~6 s).
+  const seekOnceLoaded = (seconds) => {
+    let tries = 0;
+    const attempt = () => {
+      let loaded = false;
+      try {
+        loaded = player.isLoaded && player.duration > 0;
+      } catch (e) {}
+      if (loaded) player.seekTo(seconds)?.catch?.(() => {});
+      else if (tries++ < 40) setTimeout(attempt, 150);
+    };
+    setTimeout(attempt, 150);
+  };
+
   // `url` / `songDetails` / `title` are optional: when the caller already knows the
   // audio URL (library songs have their Cloudinary URL), the server isn't asked at all.
-  const playTrack = async ({ songId, songUrl, url, songDetails, title, preview, queueItems = null, index = -1 }) => {
+  // `startAt` (seconds) starts part way in, e.g. when taking over from another device.
+  const playTrack = async ({ songId, songUrl, url, songDetails, title, preview, queueItems = null, index = -1, startAt = 0, source = null }) => {
     const requestId = ++playRequestRef.current;
     setError(null);
     setIsLoading(true);
@@ -122,6 +159,9 @@ export function PlayerProvider({ children }) {
       if (Array.isArray(queueItems)) {
         setQueue(queueItems);
         setCurrentIndex(index);
+        queueRef.current = queueItems;
+        indexRef.current = index;
+        queueSourceRef.current = source;
       }
       const data = url
         ? { songId, url, songDetails: songDetails || {}, name: title || songDetails?.name }
@@ -134,10 +174,12 @@ export function PlayerProvider({ children }) {
       const useInstrumental = karaokeRef.current && songStems.status === "ready" && songStems.instrumentalUrl;
       setCurrentSong(data);
       await loadAndPlayUrl(useInstrumental ? songStems.instrumentalUrl : data.url, data);
+      if (startAt > 1) seekOnceLoaded(startAt);
     } catch (e) {
       if (requestId !== playRequestRef.current) return;
       const msg = e?.response?.data?.error || e?.response?.data?.message || e?.message || "Failed to play song";
       setError(msg);
+      onFailureRef.current?.(songId, msg);
     } finally {
       if (requestId === playRequestRef.current) {
         setIsLoading(false);
@@ -290,7 +332,23 @@ export function PlayerProvider({ children }) {
     if (next && songId && stems.status === "failed" && stems.retryable) loadStems(songId, true);
   };
 
+  // ---- Sync with the user's other devices (Spotify Connect-style) ----
+  const sync = usePlaybackSync({
+    user,
+    player,
+    isPlaying,
+    isLoading,
+    currentSong,
+    pendingTrack,
+    queue,
+    currentIndex,
+    durationSec: status.duration || 0,
+    playTrack,
+  });
+  const remoteMode = !!sync.remote && !isLoading; // another device is playing
+
   const togglePlayPause = async () => {
+    if (remoteMode) return sync.remoteTogglePlay();
     if (!status.isLoaded) return;
     if (status.playing) player.pause();
     else player.play();
@@ -301,7 +359,52 @@ export function PlayerProvider({ children }) {
     try {
       await player.seekTo(ms / 1000);
     } catch (e) {}
+    sync.reportPosition(); // the user's other devices follow along
   };
+
+  // More of the list the queue came from has loaded (the whole list so far).
+  const syncQueue = useCallback((source, items) => {
+    if (!source || source !== queueSourceRef.current || !Array.isArray(items)) return;
+    if (items.length <= queueRef.current.length) return;
+    queueRef.current = items;
+    setQueue(items);
+  }, []);
+
+  // A song that can't be played (the server couldn't get it, or its audio didn't
+  // load) is skipped: the next one in the queue starts instead of the player being
+  // stuck. Up to 5 in a row, so a queue of broken songs can't loop forever.
+  onFailureRef.current = (songId, message) => {
+    const q = queueRef.current;
+    const found = q.findIndex((item) => item.songId === songId);
+    const index = found >= 0 ? found : indexRef.current;
+    const next = q[index + 1];
+    failedInARowRef.current += 1;
+    if (!next?.songId || failedInARowRef.current > 5) {
+      showNotice(message || "Couldn't play this song.");
+      return;
+    }
+    showNotice(`Couldn't play ${q[index]?.title || "that song"}. Playing the next one.`);
+    setCurrentIndex(index + 1);
+    indexRef.current = index + 1;
+    playQueueItem(next);
+  };
+
+  // A new song started: refresh "Recently played" once the server has it.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!currentSong?.songId || !user) return undefined;
+    const timer = setTimeout(() => queryClient.invalidateQueries({ queryKey: ["recent-played"] }), 2500);
+    return () => clearTimeout(timer);
+  }, [currentSong?.songId, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The audio itself failed to load (e.g. a broken Cloudinary file).
+  useEffect(() => {
+    if (status.error && currentSong?.songId && !isLoading) onFailureRef.current?.(currentSong.songId, status.error);
+  }, [status.error]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (status.playing) failedInARowRef.current = 0;
+  }, [status.playing]);
 
   const playNext = async () => {
     if (!queue.length || currentIndex < 0 || currentIndex >= queue.length - 1) return;
@@ -347,6 +450,8 @@ export function PlayerProvider({ children }) {
       durationMs,
       error,
       playTrack,
+      syncQueue,
+      notice,
       togglePlayPause,
       seekTo,
       getCurrentTimeSec,
@@ -357,6 +462,9 @@ export function PlayerProvider({ children }) {
       stems,
       stemsError,
       toggleKaraoke,
+      remote: remoteMode ? sync.remote : null,
+      remoteNow: sync.remoteNow,
+      playHere: sync.playHere,
     }),
     [
       currentSong,
@@ -368,10 +476,14 @@ export function PlayerProvider({ children }) {
       positionMs,
       durationMs,
       error,
+      notice,
       getCurrentTimeSec,
       karaokeOn,
       stems,
       stemsError,
+      remoteMode,
+      sync.remote,
+      sync.remoteNow,
     ]
   );
 

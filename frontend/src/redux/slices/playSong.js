@@ -1,8 +1,5 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import { toast } from "react-toastify";
 import client from "../../api/client";
-import { getPlaylist } from "./getPlaylist";
-import { allTracks } from "./allTracks";
 import { logout, sessionChanged } from "./userAuth";
 
 // Queue items come in several shapes (Spotify playlist items, Spotify tracks,
@@ -22,6 +19,7 @@ export const queueItemPreview = (item) => {
 
 // Resolve a song's audio URL. `preview` ({ title, artist, image }) lets the
 // player appear right away, with a loading state, before the server answers.
+// `startAt` (seconds) starts it part way in, e.g. when taking over from another device.
 export const playSong = createAsyncThunk(
   "player/playSong",
   async ({ songId, songUrl }, { rejectWithValue }) => {
@@ -29,8 +27,8 @@ export const playSong = createAsyncThunk(
       const response = await client.post("/api/play", { songId, songUrl }, { timeout: 120000 });
       return response.data;
     } catch (error) {
-      toast.error(error.response?.data?.error || "Error playing song. Try again later.");
-      return rejectWithValue(error.response?.data?.error || "Playback failed");
+      // The player shows the message and moves on to the next song (MusicPlayer).
+      return rejectWithValue(error.response?.data?.error || "Couldn't play this song.");
     }
   }
 );
@@ -41,9 +39,20 @@ const initialState = {
   requestId: null, // only the latest click's response is used
   status: "idle", // 'loading' | 'playing' | 'paused' | 'failed' | 'stopped'
   playlist: [],
+  // Which list the queue came from (e.g. "playlist:<id>"), so pages of that list
+  // loaded later by scrolling are added to the queue too (syncQueue).
+  queueSource: null,
   error: null,
   currentIndex: 0,
   maximize: false,
+  startAt: null, // seconds to seek to once the next song loads
+  // The song another device of this user is playing (see sync/playbackSync.js):
+  // { deviceName, songId, title, artist, image, isPlaying, positionSec, durationSec,
+  //   live, receivedAt, thisDevice }. Null while this browser is the one playing.
+  remote: null,
+  // The last song that couldn't be played: { songId, message, at }. The player
+  // reacts to each new one by skipping to the next song in the queue.
+  failure: null,
 };
 
 const playerSlice = createSlice({
@@ -78,17 +87,49 @@ const playerSlice = createSlice({
       const index = Number(action.payload);
       if (Number.isInteger(index) && index >= 0) state.currentIndex = index;
     },
+    // Explicit pause / resume, used when another device takes over or controls this one.
+    pauseLocal: (state) => {
+      if (state.status === "playing") state.status = "paused";
+    },
+    resumeLocal: (state) => {
+      if (state.currentSong && state.status === "paused") state.status = "playing";
+    },
+    setRemote: (state, action) => {
+      state.remote = action.payload || null;
+    },
+    // The audio of the current song didn't load (e.g. a broken Cloudinary file).
+    songFailed: (state, action) => {
+      const { songId, message } = action.payload || {};
+      if (!songId || songId !== state.currentSong?.songId) return;
+      state.status = "paused";
+      state.failure = { songId, message: message || "Couldn't play this song.", at: Date.now() };
+    },
+    clearStartAt: (state) => {
+      state.startAt = null;
+    },
     // Replace the queue (e.g. with one of the user's playlists).
     setPlaylist: (state, action) => {
       state.playlist = Array.isArray(action.payload) ? action.payload : [];
       state.currentIndex = 0;
+      state.queueSource = null;
+    },
+    setQueueSource: (state, action) => {
+      state.queueSource = action.payload || null;
+    },
+    // More of the list the queue came from has loaded: { source, items } (the whole list so far).
+    syncQueue: (state, action) => {
+      const { source, items } = action.payload || {};
+      if (!source || source !== state.queueSource || !Array.isArray(items)) return;
+      if (items.length > state.playlist.length) state.playlist = items;
     },
   },
   extraReducers: (builder) => {
     builder
       .addCase(playSong.pending, (state, action) => {
-        const { songId, preview } = action.meta.arg || {};
+        const { songId, preview, startAt } = action.meta.arg || {};
         state.status = "loading";
+        state.startAt = Number.isFinite(startAt) && startAt > 0 ? startAt : null;
+        state.remote = null; // playing here now
         state.error = null;
         state.requestId = action.meta.requestId;
         state.pendingSong = { songId, title: "Loading song…", artist: "", image: null, ...(preview || {}) };
@@ -104,14 +145,7 @@ const playerSlice = createSlice({
         state.status = state.currentSong ? "paused" : "failed";
         state.pendingSong = null;
         state.error = action.payload || "Playback failed";
-      })
-      .addCase(getPlaylist.fulfilled, (state, action) => {
-        state.playlist = action.payload?.data?.items || [];
-        state.currentIndex = 0;
-      })
-      .addCase(allTracks.fulfilled, (state, action) => {
-        state.playlist = action.payload;
-        state.currentIndex = 0;
+        state.failure = { songId: action.meta.arg?.songId, message: state.error, at: Date.now() };
       })
       // Logging out (or the session ending) stops playback: with no song the
       // player unmounts, which stops the audio. Any song still loading is ignored.
@@ -120,6 +154,21 @@ const playerSlice = createSlice({
   },
 });
 
-export const { playPause, stopSong, prevSong, nextSong, toggleMaximize, setPlaylist, setCurrentIndex, clearError } =
-  playerSlice.actions;
+export const {
+  playPause,
+  stopSong,
+  prevSong,
+  nextSong,
+  toggleMaximize,
+  setPlaylist,
+  setCurrentIndex,
+  clearError,
+  pauseLocal,
+  resumeLocal,
+  setRemote,
+  clearStartAt,
+  songFailed,
+  setQueueSource,
+  syncQueue,
+} = playerSlice.actions;
 export default playerSlice.reducer;

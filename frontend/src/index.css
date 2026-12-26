@@ -1,5 +1,25 @@
 @import "tailwindcss";
 
+/* Type: Hind for text; Rozha One (with Devanagari) for display, with matching
+   serif faces for Tamil, Malayalam and Korean so each language's name reads in its script.
+   Colours: the language tiles and accents on the home page. */
+@theme {
+  --font-sans: "Hind", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Rozha One", "Noto Serif Tamil", "Noto Serif Malayalam", "Gowun Batang", Georgia, serif;
+  --color-rani: #d6246e;
+  --color-marigold: #f5a623;
+  --color-peacock: #0f7b83;
+  --color-indigo-night: #2b2a8c;
+  --color-coral: #ff5a4e;
+}
+
+/* Dark behind everything, so no white shows past the end of a page. */
+html,
+body {
+  background-color: #000;
+  color-scheme: dark;
+}
+
 
 
 /* Player bar slides up when the first song starts */
@@ -7,3 +27,7 @@
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
+
+/* Horizontal shelves scroll without a visible bar. */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

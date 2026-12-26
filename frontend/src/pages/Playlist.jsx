@@ -1,107 +1,99 @@
-import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
-import { useSelector, useDispatch } from "react-redux";
-import { getPlaylist } from "../redux/slices/getPlaylist";
-import { playItem } from "../utils/playback";
-
-
+import React, { useEffect, useMemo } from "react";
+import { useLocation, useParams } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
+import { useQueryClient } from "@tanstack/react-query";
 import CircularProgress from "@mui/material/CircularProgress";
+import { selectUser } from "../redux/slices/userAuth";
+import { queueItemId, syncQueue } from "../redux/slices/playSong";
+import { playItem } from "../utils/playback";
+import { usePlaylistTracks, flattenPages } from "../hooks/useBrowse";
+import PlaylistHeader from "../components/PlaylistHeader";
+import SongList from "../components/SongList";
+import LoadMore from "../components/LoadMore";
+
+// The playlist's name and artwork: passed along by the link that opened this page,
+// or found among the category playlists already loaded.
+function usePlaylistInfo(playlistId) {
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const fromLink = location.state?.playlist;
+  if (fromLink?.id === playlistId) return fromLink;
+  for (const [, data] of queryClient.getQueriesData({ queryKey: ["category-playlists"] })) {
+    for (const page of data?.pages || []) {
+      const found = page.items?.find((p) => p?.id === playlistId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
 
 const Playlist = () => {
-    const dispatch = useDispatch();
-    const { playlistId } = useParams();
-    const [foundplaylist, setFoundPlaylist] = useState(null);
+  const dispatch = useDispatch();
+  const { playlistId } = useParams();
+  const user = useSelector(selectUser);
+  const authStatus = useSelector((state) => state.auth.status);
+  const info = usePlaylistInfo(playlistId);
 
-    const playlist = useSelector((state) => state.playSong?.playlist);
-    const { playlistStatus } = useSelector((state) => state.playlist);
-    const searchResults = useSelector((state) => state.search.searchResults);
-    const trendingPlaylists = useSelector((state) => state.spotify.trendingPlaylists);
-    const status = useSelector((state) => state.playSong?.status);
-    const user= useSelector((state)=>state.auth?.userDoc)
+  const query = usePlaylistTracks(playlistId, !!user);
+  const songs = useMemo(
+    () => flattenPages(query.data, queueItemId).filter((item) => queueItemId(item)),
+    [query.data]
+  );
+  const source = `playlist:${playlistId}`;
+  const total = query.data?.pages?.[0]?.total;
 
-    useEffect(() => {
-        if (playlistId && user) {
-            let foundPlaylist = null;
-            dispatch(getPlaylist(playlistId));
+  // Songs loaded by scrolling join the queue if it came from this playlist.
+  useEffect(() => {
+    if (songs.length) dispatch(syncQueue({ source, items: songs }));
+  }, [dispatch, source, songs]);
 
-            if (trendingPlaylists.length > 0) {
-                foundPlaylist = trendingPlaylists.find((p) => p?.id === playlistId);
-            }
-            if (searchResults.playlists?.items?.length > 0) {
-                foundPlaylist = searchResults.playlists.items.find((p) => p?.id === playlistId);
-            }
+  const handlePlay = (index) => playItem(dispatch, songs[index], { index, queue: songs, source });
+  const count = Number.isFinite(total) ? `${total} songs` : songs.length ? `${songs.length} songs` : null;
 
-            if (foundPlaylist) {
-                setFoundPlaylist(foundPlaylist);
-            }
-        }
-    }, [playlistId, dispatch, trendingPlaylists, searchResults]);
-
-    const image = foundplaylist?.images?.[0]?.url;
-    const title = foundplaylist?.name || "Unknown Playlist";
-    const description = foundplaylist?.description || "No description available";
-
-    const handlePlay = (index) => playItem(dispatch, playlist[index], { index });
-
-    return (
-        <div className="w-full gap-10 min-h-screen bg-black">
-            <div className="w-full bg-cyan-950 flex flex-wrap items-center p-4 sm:p-6 md:p-10 gap-6 md:gap-10">
-                <div className="flex-shrink-0">
-                    <img
-                        src={image || "https://images.unsplash.com/photo-1483032469466-b937c425697b?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fA%3D%3D"}
-                        className="w-40 sm:w-48 md:w-60 h-40 sm:h-48 md:h-60 object-cover rounded-md bg-white shadow-2xl"
-                        alt="Playlist"
-                    />
-                </div>
-
-                <div className="flex flex-col justify-between flex-1 gap-4 md:gap-6">
-                    <div className="flex flex-col gap-2">
-                        <p className="hidden sm:block text-4xl sm:text-5xl md:text-6xl lg:text-7xl text-amber-100 font-bold">
-                            {title}
-                        </p>
-                        <p className="text-lg sm:text-2xl md:text-3xl text-amber-100 font-normal">
-                            {description}
-                        </p>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                        <p className="text-gray-400 text-sm sm:text-base">
-                            {playlist?.length} songs
-                        </p>
-                        <button 
-                        onClick={() => playlist?.length && handlePlay(0)}
-                         className="text-amber-100 text-sm sm:text-base font-medium bg-white/10 hover:bg-white/20 px-4 py-2 rounded-md transition-all">
-                            Play
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div className="text-white p-2 md:p-10">
-                {playlistStatus === "loading" ? (
-                    <CircularProgress className="text-white" />
-                ) : playlist?.length > 0 ? (
-                    <ul>
-                        {playlist.map((result, index) => (
-                            <li
-                                key={index}
-                                onClick={() => handlePlay(index)}
-                            >
-                                <div className={`flex items-center gap-2 w-full hover:bg-neutral-800 cursor-pointer p-2 rounded-lg`}>
-                                    <div>
-                                        <img src={result.track.album?.images?.[0]?.url} alt="album cover" className="w-12 h-12" />
-                                    </div>
-                                    <div>{result.track.name}</div>
-                                </div>
-                            </li>
-                        ))}
-                    </ul>
-                ) : (
-                    <div className="text-gray-400 text-center mt-4">Could not find songs from playlist</div>
-                )}
-            </div>
-        </div>
+  let body;
+  if (!user) {
+    body =
+      authStatus === "loading" || authStatus === "idle" ? (
+        <CircularProgress sx={{ color: "white" }} />
+      ) : (
+        <p className="text-neutral-400">Log in to see this playlist&apos;s songs.</p>
+      );
+  } else if (query.isPending) {
+    body = <CircularProgress sx={{ color: "white" }} />;
+  } else if (query.isError) {
+    body = (
+      <div className="text-neutral-400">
+        <p>Couldn&apos;t load this playlist.</p>
+        <button onClick={() => query.refetch()} className="mt-3 px-4 py-2 rounded-full bg-white text-black text-sm font-medium">
+          Try again
+        </button>
+      </div>
     );
+  } else if (!songs.length) {
+    body = <p className="text-neutral-400">This playlist has no songs.</p>;
+  }
+
+  return (
+    <div className="min-h-full bg-black">
+      <PlaylistHeader
+        image={info?.images?.[0]?.url}
+        title={info?.name || "Playlist"}
+        description={info?.description}
+        count={count}
+        onPlay={songs.length ? () => handlePlay(0) : null}
+      />
+      <div className="px-2 md:px-6 pt-2">
+        {body ? (
+          <div className="flex justify-center text-center py-16">{body}</div>
+        ) : (
+          <>
+            <SongList items={songs} onPlay={handlePlay} />
+            <LoadMore query={query} endText={songs.length > 20 ? "That's every song in this playlist." : null} />
+          </>
+        )}
+      </div>
+    </div>
+  );
 };
 
 export default Playlist;

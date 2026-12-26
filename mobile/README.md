@@ -1,11 +1,12 @@
-# Rianz Karaoke Mobile (React Native / Expo)
+# SangeethBox Mobile (React Native / Expo)
 
 New mobile frontend using the existing backend in `../backend`.
 
 ## What it uses (same backend)
-- `POST /auth/login` (now also returns JWT `token` for mobile)
-- `POST /auth/register` (now also returns JWT `token` for mobile)
-- `GET /auth` (supports `Authorization: Bearer <token>` or cookie)
+- `POST /auth/login` / `POST /auth/register` (return a session `token` for mobile)
+- `POST /auth/session` (restores the stored session)
+- `GET /auth/me` (`Authorization: Bearer <token>`)
+- `GET/PUT/PATCH /api/playback` (keeps the song in sync with the user's web player)
 - `GET /api/search?query=...`
 - `POST /api/play` with `{ songId, songUrl }`
 - `GET /api/playlist?playlistId=...`
@@ -29,7 +30,7 @@ New mobile frontend using the existing backend in `../backend`.
    ```
 
 ## Notes
-- Auth uses Bearer token stored in AsyncStorage (mobile-friendly). Web cookie auth still works.
+- Auth uses a server session (stored in Redis); the app keeps its token in secure storage and sends it as a Bearer token. The web uses the same sessions through an httpOnly cookie.
 - Audio playback uses `expo-audio` and the `url` returned by `/api/play`.
 - If playback fails on a real device, confirm the backend is reachable from the phone and `API_URL` uses your LAN IP (not localhost).
 

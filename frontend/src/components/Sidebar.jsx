@@ -18,7 +18,7 @@ const Sidebar = () => {
           <Library className="h-5 w-5" />
           <span className="font-semibold">Your Library</span>
         </div>
-        <div className="flex-1 bg-neutral-900 rounded-lg overflow-y-auto pb-32">
+        <div className="flex-1 bg-neutral-900 rounded-lg overflow-y-auto pb-4">
           <LibraryList />
         </div>
       </div>
@@ -27,7 +27,7 @@ const Sidebar = () => {
       <div className="md:hidden">
         {!isOpen && (
           <button
-            className="fixed top-20 left-2 bg-white p-3 rounded-full text-black z-40 shadow-lg"
+            className="fixed bottom-32 left-3 bg-white p-3 rounded-full text-black z-40 shadow-lg"
             onClick={() => setIsOpen(true)}
             aria-label="Open library"
           >

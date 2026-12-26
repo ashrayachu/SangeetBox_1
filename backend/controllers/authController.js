@@ -1,30 +1,40 @@
 const bcrypt = require("bcryptjs");
 const User = require("../models/User");
 const {
-  REFRESH_COOKIE,
+  SESSION_COOKIE,
   publicUser,
-  signAccessToken,
-  createRefreshToken,
-  rotateRefreshToken,
-  revokeRefreshToken,
-  refreshCookieOptions,
+  createSession,
+  getSession,
+  destroySession,
+  sessionCookieOptions,
+  getSessionToken,
   isMobileClient,
-} = require("../utlis/jwt");
+} = require("../services/sessionService");
+const { LEGACY_REFRESH_COOKIE, redeemLegacyRefreshToken, legacyCookieOptions } = require("../utlis/legacyRefreshToken");
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Issue an access token + refresh token for a user and send them.
-const sendSession = async (req, res, user, status = 200, extra = {}) => {
-  const refreshToken = await createRefreshToken(user, { userAgent: req.get("user-agent") });
-  const accessToken = signAccessToken(user);
-  res.cookie(REFRESH_COOKIE, refreshToken, refreshCookieOptions());
-  res.clearCookie("token", { path: "/" }); // old 7-day cookie from before refresh tokens
-  return res.status(status).json({
-    ...extra,
-    accessToken,
-    user: publicUser(user),
-    ...(isMobileClient(req) ? { refreshToken } : {}),
-  });
+const clearCookies = (res) => {
+  res.clearCookie(SESSION_COOKIE, { ...sessionCookieOptions(), maxAge: undefined });
+  res.clearCookie(LEGACY_REFRESH_COOKIE, legacyCookieOptions());
+  res.clearCookie("token", { path: "/" }); // very old 7-day cookie
+  res.clearCookie("connect.sid", { path: "/" }); // old express-session cookie
+};
+
+// The web gets the session in an httpOnly cookie; the app gets the token in the body.
+// accessToken / refreshToken repeat the token for app builds made before sessions,
+// which read those fields; newer builds read `token`.
+const sessionBody = (req, token) =>
+  isMobileClient(req) ? { token, accessToken: token, refreshToken: token } : {};
+
+const startSession = async (req, res, user, status = 200, extra = {}) => {
+  const client = isMobileClient(req) ? "mobile" : "web";
+  const token = await createSession(user, { client, userAgent: req.get("user-agent") });
+  if (client === "web") {
+    res.clearCookie(LEGACY_REFRESH_COOKIE, legacyCookieOptions());
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions());
+  }
+  return res.status(status).json({ ...extra, user: publicUser(user), ...sessionBody(req, token) });
 };
 
 const register = async (req, res) => {
@@ -40,7 +50,7 @@ const register = async (req, res) => {
     if (await User.findOne({ email })) return res.status(409).json({ message: "User email already exists" });
 
     const user = await User.create({ username, email, password: await bcrypt.hash(password, 10), image: null });
-    return sendSession(req, res, user, 201, { message: "Registration successful" });
+    return startSession(req, res, user, 201, { message: "Registration successful" });
   } catch (error) {
     console.error("Register failed:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -60,63 +70,68 @@ const login = async (req, res) => {
     if (!user.password) return res.status(401).json({ message: "This account uses Google sign-in" });
     if (!(await bcrypt.compare(password, user.password))) return invalid();
 
-    return sendSession(req, res, user, 200, { message: "Login successful" });
+    return startSession(req, res, user, 200, { message: "Login successful" });
   } catch (error) {
     console.error("Login failed:", error.message);
     return res.status(500).json({ message: "Internal server error" });
   }
 };
 
-// New access token from the refresh token (cookie on web, body on mobile).
-// The refresh token is rotated every time.
-const refresh = async (req, res) => {
+// Restores a session: the current one if it's still valid, otherwise a login from
+// before sessions (old refresh token) is turned into a new session.
+const restore = async (req, res) => {
   try {
-    const raw = req.body?.refreshToken || req.cookies?.[REFRESH_COOKIE];
-    const rotated = await rotateRefreshToken(raw, { userAgent: req.get("user-agent") });
-    const user = rotated && (await User.findById(rotated.userId));
-    if (!user) {
-      res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
-      return res.status(401).json({ message: "Session expired, please log in again", code: "REFRESH_INVALID" });
+    const bodyToken = typeof req.body?.refreshToken === "string" ? req.body.refreshToken : null;
+    const current = getSessionToken(req).token || bodyToken;
+    const session = await getSession(current);
+    if (session) {
+      const user = await User.findById(session.user.id);
+      if (user) return res.json({ user: publicUser(user), ...sessionBody(req, current) });
     }
 
-    res.cookie(REFRESH_COOKIE, rotated.refreshToken, refreshCookieOptions());
-    return res.json({
-      accessToken: signAccessToken(user),
-      user: publicUser(user),
-      ...(isMobileClient(req) ? { refreshToken: rotated.refreshToken } : {}),
-    });
+    const legacyUserId = await redeemLegacyRefreshToken(bodyToken || req.cookies?.[LEGACY_REFRESH_COOKIE]);
+    const legacyUser = legacyUserId && (await User.findById(legacyUserId));
+    if (legacyUser) return startSession(req, res, legacyUser);
+
+    clearCookies(res);
+    return res.status(401).json({ message: "Session expired, please log in again", code: "SESSION_EXPIRED" });
   } catch (error) {
-    console.error("Refresh failed:", error.message);
+    console.error("Session restore failed:", error.message);
     return res.status(500).json({ message: "Internal server error" });
   }
 };
 
 const logout = async (req, res) => {
   try {
-    await revokeRefreshToken(req.body?.refreshToken || req.cookies?.[REFRESH_COOKIE]);
+    const { token } = getSessionToken(req);
+    await destroySession(token || req.body?.refreshToken);
   } catch (error) {
-    console.error("Logout revoke failed:", error.message);
+    console.error("Logout failed:", error.message);
   }
-  res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
-  res.clearCookie("token", { path: "/" });
-  if (req.session) req.session.destroy(() => {});
-  res.clearCookie("connect.sid");
+  clearCookies(res);
   return res.json({ message: "Logged out successfully" });
 };
 
 const me = async (req, res) => {
   const user = await User.findById(req.user.id);
   if (!user) return res.status(404).json({ message: "User not found" });
-  return res.json({ user: publicUser(user) });
+  return res.json({
+    user: { ...publicUser(user), createdAt: user.createdAt || null, provider: user.googleId ? "google" : "email" },
+  });
 };
 
-// After Google sign-in: start a session (refresh cookie) and go back to the site,
-// which then calls /auth/refresh to get its access token.
+// After Google sign-in: start a session and go back to the site.
 const googleCallback = async (req, res) => {
-  if (!req.user) return res.redirect(process.env.VITE_FRONTEND_LOGIN || "/");
-  const refreshToken = await createRefreshToken(req.user, { userAgent: req.get("user-agent") });
-  res.cookie(REFRESH_COOKIE, refreshToken, refreshCookieOptions());
-  return res.redirect(process.env.VITE_FRONTEND || "/");
+  try {
+    if (!req.user) return res.redirect(process.env.VITE_FRONTEND_LOGIN || "/");
+    const token = await createSession(req.user, { client: "web", userAgent: req.get("user-agent") });
+    res.clearCookie(LEGACY_REFRESH_COOKIE, legacyCookieOptions());
+    res.cookie(SESSION_COOKIE, token, sessionCookieOptions());
+    return res.redirect(process.env.VITE_FRONTEND || "/");
+  } catch (error) {
+    console.error("Google sign-in failed:", error.message);
+    return res.redirect(process.env.VITE_FRONTEND_LOGIN || "/");
+  }
 };
 
-module.exports = { register, login, refresh, logout, me, googleCallback };
+module.exports = { register, login, restore, logout, me, googleCallback };

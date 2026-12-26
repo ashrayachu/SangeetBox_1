@@ -1,189 +1,202 @@
 import React, { useEffect, useState } from "react";
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  Image,
-  StyleSheet,
-  ActivityIndicator,
-} from "react-native";
+import { ActivityIndicator, FlatList, Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import client from "../api/client";
-import { usePlayer } from "../context/PlayerContext";
-import { useAuth } from "../context/AuthContext";
+import { Ionicons } from "@expo/vector-icons";
 import MiniPlayer from "../components/MiniPlayer";
+import SongRow from "../components/SongRow";
+import LanguageTiles from "../components/LanguageTiles";
+import { SongShelf } from "../components/Shelves";
+import { usePlayer } from "../context/PlayerContext";
+import { recentSearches, useRecentlyPlayed, useSearch } from "../hooks/useBrowse";
+import { colors, fonts } from "../theme";
+
+// Before searching: recent searches, recently played and the languages.
+function SearchStart({ navigation, onPick }) {
+  const recent = useRecentlyPlayed();
+  const [searches, setSearches] = useState([]);
+  useEffect(() => {
+    recentSearches.list().then(setSearches);
+  }, []);
+
+  return (
+    <ScrollView contentContainerStyle={{ paddingBottom: 130 }} keyboardShouldPersistTaps="handled">
+      {searches.length ? (
+        <View style={styles.pad}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.section}>Recent searches</Text>
+            <TouchableOpacity onPress={() => recentSearches.clear().then(() => setSearches([]))} hitSlop={8}>
+              <Text style={styles.link}>Clear</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.chips}>
+            {searches.map((q) => (
+              <View key={q} style={styles.chip}>
+                <TouchableOpacity onPress={() => onPick(q)} style={styles.chipMain}>
+                  <Ionicons name="time-outline" size={15} color={colors.muted} />
+                  <Text style={styles.chipText} numberOfLines={1}>{q}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => recentSearches.remove(q).then(() => recentSearches.list()).then(setSearches)} hitSlop={8} accessibilityLabel={`Remove ${q}`}>
+                  <Ionicons name="close" size={15} color={colors.muted} />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      <SongShelf title="Recently played" items={recent.data || []} source="recent" />
+      <View style={[styles.pad, { marginTop: 30 }]}>
+        <Text style={styles.section}>Browse by language</Text>
+        <LanguageTiles navigation={navigation} compact />
+      </View>
+    </ScrollView>
+  );
+}
+
+function SearchResults({ query, navigation }) {
+  const { playTrack, currentSong, pendingTrack } = usePlayer();
+  const activeId = pendingTrack?.songId || currentSong?.songId;
+  const search = useSearch(query);
+  const tracks = search.data?.tracks || [];
+  const playlists = search.data?.playlists || [];
+  const play = (index) => playTrack({ ...tracks[index], preview: tracks[index], queueItems: tracks, index, source: `search:${query}` });
+
+  if (search.isPending) return <ActivityIndicator color={colors.marigold} style={{ marginTop: 30 }} />;
+  if (search.isError) {
+    return (
+      <TouchableOpacity onPress={() => search.refetch()} style={{ alignItems: "center", marginTop: 30 }}>
+        <Text style={styles.muted}>Search isn't working right now. Tap to try again.</Text>
+      </TouchableOpacity>
+    );
+  }
+  if (!tracks.length && !playlists.length) {
+    return (
+      <View style={[styles.pad, { marginTop: 40, alignItems: "center" }]}>
+        <Text style={styles.emptyTitle}>Nothing found for “{query}”</Text>
+        <Text style={styles.muted}>Check the spelling, or try an artist or film name.</Text>
+      </View>
+    );
+  }
+
+  const top = tracks[0];
+  return (
+    <FlatList
+      data={tracks}
+      keyExtractor={(item, i) => `${item.songId}-${i}`}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ paddingBottom: 130 }}
+      ListHeaderComponent={
+        top ? (
+          <View style={styles.pad}>
+            <Text style={styles.section}>Top result</Text>
+            <TouchableOpacity style={styles.top} onPress={() => play(0)} accessibilityRole="button" accessibilityLabel={`Play ${top.title}`}>
+              {top.image ? <Image source={{ uri: top.image }} style={styles.topArt} /> : <View style={styles.topArt} />}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.topTitle} numberOfLines={2}>{top.title}</Text>
+                <Text style={styles.muted} numberOfLines={1}>{top.artist}</Text>
+              </View>
+              <View style={styles.play}>
+                <Ionicons name="play" size={22} color="#000" style={{ marginLeft: 2 }} />
+              </View>
+            </TouchableOpacity>
+            <Text style={[styles.section, { marginTop: 24 }]}>Songs</Text>
+          </View>
+        ) : null
+      }
+      renderItem={({ item, index }) => <SongRow item={item} index={index} active={item.songId === activeId} onPress={() => play(index)} />}
+      ListFooterComponent={
+        playlists.length ? (
+          <View style={{ marginTop: 24 }}>
+            <Text style={[styles.section, styles.pad]}>Playlists</Text>
+            {playlists.map((p) => {
+              const image = p.images?.[0]?.url;
+              return (
+                <TouchableOpacity key={p.id} style={styles.playlistRow} onPress={() => navigation.navigate("Playlist", { playlistId: p.id, name: p.name, image })}>
+                  {image ? <Image source={{ uri: image }} style={styles.playlistArt} /> : <View style={styles.playlistArt} />}
+                  <Text style={styles.playlistName} numberOfLines={1}>{p.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null
+      }
+    />
+  );
+}
 
 export default function SearchScreen({ navigation, route }) {
+  const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const [tracks, setTracks] = useState([]);
-  const [playlists, setPlaylists] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const { playTrack } = usePlayer();
-  const { logout, user } = useAuth();
 
-  const onSearch = async (searchTerm = query) => {
-    const q = typeof searchTerm === "string" ? searchTerm.trim() : "";
-    if (!q) return;
+  const submit = (value = text) => {
+    const q = value.trim();
+    setText(q);
     setQuery(q);
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await client.get("/api/search", { params: { query: q } });
-      const data = res.data || {};
-      setTracks(data?.tracks?.items || []);
-      setPlaylists((data?.playlists?.items || []).filter(Boolean));
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || "Search failed");
-    } finally {
-      setLoading(false);
-    }
+    if (q) recentSearches.add(q);
   };
 
   useEffect(() => {
-    const initialQuery = route.params?.initialQuery;
-    if (initialQuery) {
-      onSearch(initialQuery);
+    const initial = route.params?.initialQuery;
+    if (initial) {
+      submit(initial);
       navigation.setParams({ initialQuery: undefined });
     }
-  }, [route.params?.initialQuery]);
-
-  const onPlayTrack = (item, index) => {
-    const queueItems = tracks.map((t) => ({
-      songId: t.id,
-      songUrl: t.external_urls?.spotify,
-      title: t.name,
-      image: t.album?.images?.[0]?.url,
-      artist: t.artists?.[0]?.name,
-    }));
-    playTrack({
-      songId: item.id,
-      songUrl: item.external_urls?.spotify,
-      queueItems,
-      index,
-    });
-  };
-
-  const renderTrack = ({ item, index }) => {
-    const image = item?.album?.images?.[0]?.url;
-    const artist = (item?.artists || []).map((a) => a.name).filter(Boolean).join(", ");
-    return (
-      <TouchableOpacity style={styles.row} onPress={() => onPlayTrack(item, index)}>
-        {image ? <Image source={{ uri: image }} style={styles.art} /> : <View style={[styles.art, styles.artPlaceholder]} />}
-        <View style={styles.meta}>
-          <Text style={styles.title} numberOfLines={1}>{item.name}</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>{artist}</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  };
-
-  const renderPlaylist = ({ item }) => {
-    const image = item?.images?.[0]?.url;
-    return (
-      <TouchableOpacity
-        style={styles.row}
-        onPress={() => navigation.navigate("Playlist", { playlistId: item.id, name: item.name, image })}
-      >
-        {image ? <Image source={{ uri: image }} style={styles.art} /> : <View style={[styles.art, styles.artPlaceholder]} />}
-        <View style={styles.meta}>
-          <Text style={styles.title} numberOfLines={1}>{item.name || "Playlist"}</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>Playlist</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  }, [route.params?.initialQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.heading}>Search</Text>
-          <Text style={styles.userText}>{user?.name || user?.email || ""}</Text>
-        </View>
-        <View style={styles.headerActions}>
-          <TouchableOpacity onPress={() => navigation.navigate("Dashboard")}>
-            <Text style={styles.homeLink}>Home</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={logout}>
-            <Text style={styles.logout}>Logout</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      <View style={styles.searchRow}>
-        <TextInput
-          style={styles.input}
-          placeholder="Search songs..."
-          placeholderTextColor="#888"
-          value={query}
-          onChangeText={setQuery}
-          onSubmitEditing={() => onSearch()}
-          returnKeyType="search"
-        />
-        <TouchableOpacity style={styles.searchBtn} onPress={() => onSearch()}>
-          <Text style={styles.searchBtnText}>Go</Text>
+    <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+      <View style={styles.bar}>
+        <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={10} accessibilityLabel="Back">
+          <Ionicons name="chevron-back" size={26} color="#fff" />
         </TouchableOpacity>
+        <View style={styles.inputWrap}>
+          <Ionicons name="search" size={18} color={colors.muted} />
+          <TextInput
+            style={styles.input}
+            placeholder="Search songs, artists, playlists"
+            placeholderTextColor="#8a8a8a"
+            value={text}
+            onChangeText={(v) => {
+              setText(v);
+              if (!v.trim()) setQuery("");
+            }}
+            onSubmitEditing={() => submit()}
+            returnKeyType="search"
+            autoFocus={!route.params?.initialQuery}
+            autoCorrect={false}
+          />
+          {text ? (
+            <TouchableOpacity onPress={() => { setText(""); setQuery(""); }} hitSlop={8} accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color={colors.muted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </View>
-
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      {loading ? <ActivityIndicator color="#1db954" style={{ marginTop: 16 }} /> : null}
-
-      <FlatList
-        data={tracks}
-        keyExtractor={(item, idx) => `t-${item.id}-${idx}`}
-        renderItem={renderTrack}
-        ListHeaderComponent={tracks.length ? <Text style={styles.section}>Songs</Text> : null}
-        ListFooterComponent={
-          <View style={{ paddingBottom: 100 }}>
-            {playlists.length ? <Text style={styles.section}>Playlists</Text> : null}
-            {playlists.map((p, idx) => (
-              <View key={`p-${p.id}-${idx}`}>{renderPlaylist({ item: p })}</View>
-            ))}
-            {!loading && !tracks.length && !playlists.length ? (
-              <Text style={styles.empty}>Search for a song to get started.</Text>
-            ) : null}
-          </View>
-        }
-      />
-
+      {query ? <SearchResults query={query} navigation={navigation} /> : <SearchStart navigation={navigation} onPick={submit} />}
       <MiniPlayer navigation={navigation} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#0b0b0b", paddingHorizontal: 16, paddingTop: 8 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, marginTop: 8 },
-  heading: { color: "#fff", fontSize: 28, fontWeight: "700" },
-  userText: { color: "#aaa", marginTop: 2, fontSize: 12 },
-  headerActions: { flexDirection: "row", alignItems: "center", gap: 16 },
-  homeLink: { color: "#1db954", fontWeight: "700" },
-  logout: { color: "#ff6b6b", fontWeight: "600" },
-  searchRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
-  input: {
-    flex: 1,
-    backgroundColor: "#181818",
-    color: "#fff",
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: "#2a2a2a",
-  },
-  searchBtn: { backgroundColor: "#1db954", paddingHorizontal: 16, borderRadius: 10, justifyContent: "center" },
-  searchBtnText: { color: "#000", fontWeight: "700" },
-  section: { color: "#fff", fontSize: 20, fontWeight: "700", marginTop: 14, marginBottom: 8 },
-  row: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
-  art: { width: 52, height: 52, borderRadius: 6, backgroundColor: "#333" },
-  artPlaceholder: { backgroundColor: "#333" },
-  meta: { flex: 1, marginLeft: 12 },
-  title: { color: "#fff", fontSize: 15, fontWeight: "500" },
-  subtitle: { color: "#aaa", fontSize: 13, marginTop: 2 },
-  error: { color: "#ff6b6b", marginTop: 8 },
-  empty: { color: "#777", textAlign: "center", marginTop: 40 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  pad: { paddingHorizontal: 18 },
+  bar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  inputWrap: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#262626", borderRadius: 24, paddingHorizontal: 14 },
+  input: { flex: 1, color: "#fff", paddingVertical: 10, fontSize: 15 },
+  section: { color: colors.text, fontFamily: fonts.display, fontSize: 24, lineHeight: 34, marginBottom: 10, marginTop: 16 },
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  link: { color: colors.muted, fontWeight: "700" },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "#262626", borderRadius: 20, paddingLeft: 12, paddingRight: 10, paddingVertical: 8, maxWidth: "100%" },
+  chipMain: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
+  chipText: { color: "#fff", flexShrink: 1 },
+  muted: { color: colors.muted, textAlign: "center" },
+  emptyTitle: { color: "#fff", fontFamily: fonts.display, fontSize: 24, lineHeight: 34, textAlign: "center", marginBottom: 6 },
+  top: { flexDirection: "row", alignItems: "center", gap: 14, backgroundColor: colors.surface, borderRadius: 14, padding: 14 },
+  topArt: { width: 72, height: 72, borderRadius: 8, backgroundColor: "#333" },
+  topTitle: { color: "#fff", fontFamily: fonts.display, fontSize: 22, lineHeight: 30 },
+  play: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.marigold, alignItems: "center", justifyContent: "center" },
+  playlistRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingVertical: 8 },
+  playlistArt: { width: 52, height: 52, borderRadius: 6, backgroundColor: "#262626" },
+  playlistName: { color: "#fff", fontSize: 15, flex: 1 },
 });
-
-

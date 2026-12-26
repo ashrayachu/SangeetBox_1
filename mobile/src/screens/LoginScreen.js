@@ -29,7 +29,7 @@ export default function LoginScreen({ navigation }) {
   return (
     <SafeAreaView style={styles.safe}>
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <Text style={styles.title}>Rianz Karaoke</Text>
+      <Text style={styles.title}>SangeethBox</Text>
       <Text style={styles.subtitle}>Sign in to continue</Text>
 
       <TextInput

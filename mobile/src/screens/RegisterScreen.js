@@ -31,7 +31,7 @@ export default function RegisterScreen({ navigation }) {
     <SafeAreaView style={styles.safe}>
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <Text style={styles.title}>Create account</Text>
-      <Text style={styles.subtitle}>Join Rianz Karaoke</Text>
+      <Text style={styles.subtitle}>Join SangeethBox</Text>
 
       <TextInput
         style={styles.input}

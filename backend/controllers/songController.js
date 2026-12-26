@@ -9,6 +9,23 @@ const { stemsView, requestStems } = require("../services/stemService");
 // Songs being fetched/uploaded right now, keyed by songId. Concurrent plays of the
 // same new song share one job instead of downloading and uploading it twice.
 const inFlight = new Map();
+// Finding a new song's audio gives up after this long, so the player can move on
+// to the next song instead of waiting.
+const RESOLVE_TIMEOUT_MS = 60 * 1000;
+const withTimeout = (promise, ms, message) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 
 // Download the audio from the source URL and stream it into Cloudinary.
 // (Cloudinary remote-fetch can time out on some CDN URLs.)
@@ -49,7 +66,11 @@ const resolveNewSong = (songId) => {
 
   const songUrl = `https://open.spotify.com/track/${songId}`;
 
-  const job = Promise.all([fetchSongDetails(songId), fetchSong(songUrl)]).then(
+  const job = withTimeout(
+    Promise.all([fetchSongDetails(songId), fetchSong(songUrl)]),
+    RESOLVE_TIMEOUT_MS,
+    "Timed out finding the song's audio"
+  ).then(
     ([songDetails, { audioUrl, songName }]) => {
       if (!songDetails) throw new Error("Failed to fetch song details");
       if (!audioUrl) throw new Error("Failed to fetch song audio");
