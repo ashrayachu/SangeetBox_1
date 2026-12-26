@@ -18,7 +18,10 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { nextSong, playPause, prevSong, queueItemId, toggleMaximize } from "../redux/slices/playSong";
+import { toast } from "react-toastify";
+import { clearStartAt, nextSong, playPause, prevSong, queueItemId, queueItemPreview, songFailed, toggleMaximize, setCurrentIndex } from "../redux/slices/playSong";
+import { registerPlayer, remoteTogglePlay, reportPosition } from "../sync/playbackSync";
+import RemotePlayerBar from "./RemotePlayerBar";
 import LyricsPanel from "./LyricsPanel";
 import AddToPlaylistMenu from "./AddToPlaylistMenu";
 import { prefetchLyrics } from "../hooks/useLyrics";
@@ -76,6 +79,9 @@ const MusicPlayer = () => {
   const maximize = useSelector((s) => s.playSong.maximize);
   const currentIndex = useSelector((s) => s.playSong.currentIndex);
   const playlistItems = useSelector((s) => s.playSong.playlist);
+  const startAt = useSelector((s) => s.playSong.startAt);
+  const remote = useSelector((s) => s.playSong.remote); // another device is playing
+  const failure = useSelector((s) => s.playSong.failure);
 
   const [volume, setVolume] = useState(() => Number(localStorage.getItem("volume") ?? 60));
   const [muted, setMuted] = useState(false);
@@ -93,6 +99,7 @@ const MusicPlayer = () => {
 
   const loading = status === "loading";
   const isPlaying = status === "playing";
+  const remoteMode = !!remote && !loading;
 
   // While a song is loading, show the clicked song's details right away.
   const details = currentSong?.songDetails;
@@ -127,6 +134,7 @@ const MusicPlayer = () => {
     if (position > 3 || !hasPrev) {
       playerRef.current?.seekTo(0, "seconds");
       setPosition(0);
+      reportPosition();
       return;
     }
     const item = playlistItems[currentIndex - 1];
@@ -140,6 +148,30 @@ const MusicPlayer = () => {
     else if (status === "playing") dispatch(playPause());
   };
 
+  // A song that can't be played (the server couldn't get it, or its audio didn't
+  // load) is skipped: the next one in the queue starts instead of the player
+  // staying stuck. Up to 5 in a row, so a queue of broken songs can't loop forever.
+  const failedInARowRef = useRef(0);
+  useEffect(() => {
+    if (!failure) return;
+    const failedIndex = playlistItems?.findIndex((item) => queueItemId(item) === failure.songId) ?? -1;
+    const index = failedIndex >= 0 ? failedIndex : currentIndex;
+    const next = playlistItems?.[index + 1];
+    failedInARowRef.current += 1;
+    if (next && queueItemId(next) && failedInARowRef.current <= 5) {
+      const failedTitle = queueItemPreview(playlistItems[index]).title;
+      toast.info(`Couldn't play ${failedTitle}. Playing the next song.`, { toastId: `skip-${failure.at}` });
+      dispatch(setCurrentIndex(index + 1));
+      playItem(dispatch, next);
+    } else {
+      toast.error(failure.message, { toastId: `fail-${failure.at}` });
+    }
+  }, [failure]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAudioError = () => {
+    if (!loading && currentSong?.songId) dispatch(songFailed({ songId: currentSong.songId }));
+  };
+
   // Have the next song's lyrics ready before it starts.
   useEffect(() => {
     const nextId = queueItemId(playlistItems?.[currentIndex + 1]);
@@ -151,6 +183,7 @@ const MusicPlayer = () => {
   const seekToSeconds = (sec) => {
     setPosition(sec);
     playerRef.current?.seekTo(sec, "seconds");
+    reportPosition(); // the user's other devices follow along
   };
   const commitSeek = (_, value) => {
     seekToSeconds(value);
@@ -185,13 +218,18 @@ const MusicPlayer = () => {
       if (e.code !== "Space" || e.repeat) return;
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+      if (remoteMode) {
+        e.preventDefault();
+        remoteTogglePlay();
+        return;
+      }
       if (!currentSong) return;
       e.preventDefault();
       dispatch(playPause());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [currentSong, dispatch]);
+  }, [currentSong, remoteMode, dispatch]);
 
   // ---- Karaoke ----
   // Best: the AI instrumental (Demucs on the server, see hooks/useStems.js); turning
@@ -226,11 +264,40 @@ const MusicPlayer = () => {
     }
     prevPlayRef.current = { songId, url: playUrl };
   }, [playUrl, songId]);
+  const readyUrlRef = useRef(""); // the URL the audio element has loaded
   const handleReady = () => {
+    readyUrlRef.current = playUrl;
+    failedInARowRef.current = 0; // this one loaded fine
     if (pendingSeekRef.current === null) return;
     playerRef.current?.seekTo(pendingSeekRef.current, "seconds");
     pendingSeekRef.current = null;
   };
+
+  // Continue part way in (taking over a song from another device).
+  useEffect(() => {
+    if (startAt === null || loading || !playUrl) return;
+    setPosition(startAt);
+    if (readyUrlRef.current === playUrl) playerRef.current?.seekTo(startAt, "seconds");
+    else pendingSeekRef.current = startAt; // seek once the new audio is ready
+    dispatch(clearStartAt());
+  }, [startAt, loading, playUrl, dispatch]);
+
+  // Let the playback sync read and move the position (sync/playbackSync.js).
+  const durationRef = useRef(0);
+  durationRef.current = duration;
+  useEffect(
+    () =>
+      registerPlayer({
+        getPosition: () => playerRef.current?.getCurrentTime?.() ?? positionRef.current,
+        getDuration: () => durationRef.current,
+        seek: (sec) => {
+          setPosition(sec);
+          playerRef.current?.seekTo(sec, "seconds");
+        },
+      }),
+    []
+  );
+
   const getMediaElement = () => {
     const el = playerRef.current?.getInternalPlayer?.();
     return el instanceof HTMLMediaElement ? el : null;
@@ -289,8 +356,8 @@ const MusicPlayer = () => {
     localStorage.setItem("vocalLevel", String(level));
   };
 
-  // Nothing played yet: no player at all.
-  if (!currentSong && !pendingSong) return null;
+  // Nothing played yet (here or on another device): no player at all.
+  if (!currentSong && !pendingSong && !remoteMode) return null;
 
   const shownPosition = seekValue ?? position;
   const progressPercent = duration ? Math.min(100, (shownPosition / duration) * 100) : 0;
@@ -378,8 +445,11 @@ const MusicPlayer = () => {
 
   return (
     <>
+      {/* ---------- Another device is playing ---------- */}
+      {remoteMode && <RemotePlayerBar />}
+
       {/* ---------- Full-screen player ---------- */}
-      {maximize && (
+      {!remoteMode && maximize && (
         <div className="fixed inset-0 z-[55] flex flex-col bg-neutral-950 text-white overflow-hidden">
           <img src={image} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-40" />
           <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-black/60 to-black" />
@@ -448,8 +518,8 @@ const MusicPlayer = () => {
       )}
 
       {/* ---------- Bottom bar ---------- */}
-      {!maximize && (
-        <div className="fixed bottom-0 left-0 w-full bg-neutral-950/95 backdrop-blur border-t border-neutral-800 text-white animate-[slideUp_0.25s_ease-out]">
+      {!remoteMode && !maximize && (
+        <div className="relative w-full bg-neutral-950 border-t border-neutral-800 text-white animate-[slideUp_0.25s_ease-out]">
           {/* thin progress line on small screens */}
           <div className="md:hidden h-0.5 bg-neutral-800">
             <div className="h-full bg-green-500 transition-[width] duration-200" style={{ width: `${progressPercent}%` }} />
@@ -528,6 +598,7 @@ const MusicPlayer = () => {
           onDuration={setDuration}
           onReady={handleReady}
           onEnded={handleEnded}
+          onError={handleAudioError}
         />
       </div>
     </>

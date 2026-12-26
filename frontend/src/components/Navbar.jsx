@@ -1,85 +1,98 @@
-import React, { useState, useEffect } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import logo from '../assets/sangeeth-logo-bg.png'
-
-import { googleAuth, logout } from "../redux/slices/userAuth";
-import {
-    Bell,
-    Home,
-    Globe,
-    Search,
-} from "lucide-react"
-
+import { Home, Search, X } from "lucide-react";
+import logo from "../assets/sangeeth-logo-bg.png";
+import { googleAuth, selectUser } from "../redux/slices/userAuth";
+import { recentSearches } from "../hooks/useHomeData";
+import AccountMenu from "./AccountMenu";
 
 const Navbar = () => {
-    const [query, setQuery] = useState("");
-    const navigate = useNavigate();
-    const dispatch = useDispatch();
-    const userDoc = useSelector((state) => state.auth?.userDoc);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const dispatch = useDispatch();
+  const user = useSelector(selectUser);
+  const authStatus = useSelector((state) => state.auth.status);
+  const searchMatch = useMatch("/search/:query");
+  const [query, setQuery] = useState("");
 
+  useEffect(() => {
+    dispatch(googleAuth());
+  }, [dispatch]);
 
+  // The box shows the search being looked at.
+  useEffect(() => {
+    setQuery(searchMatch ? decodeURIComponent(searchMatch.params.query) : "");
+  }, [searchMatch?.params.query]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    useEffect(() => {
-        dispatch(googleAuth())
-    }, [dispatch]);
-    console.log("userDoc", userDoc)
+  const submit = (e) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q) return navigate("/search");
+    recentSearches.add(q);
+    navigate(`/search/${encodeURIComponent(q)}`);
+  };
 
-    const handleLogout = () => {
-        dispatch(logout())
-    }
+  const atHome = location.pathname === "/";
 
-    const handleSearch = () => {
-        if (query && userDoc?.user) {
-            navigate(`/search/${query}`);
-        }
-        else {
-            alert("Please login and enter a search query")
-        }
-    };
+  return (
+    <header className="sticky top-0 z-50 bg-black px-3 md:px-4 py-2.5 flex items-center gap-2 md:gap-4">
+      <Link to="/" className="hidden md:block shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white" aria-label="SangeethBox home">
+        <img src={logo} alt="" className="w-10 h-10" />
+      </Link>
 
-    return (
-        <div className="sticky top-0 bg-black bg-opacity-90 p-4 flex z-50 justify-between items-center gap-4">
-            <div className="hidden md:flex">
-                <button className="bg-black rounded-full p-1">
-                    <img src={logo} alt="logo" className="w-10 h-10" />
-                </button>
-            </div>
-            <div className="flex gap-2 w-[450px] items-center">
-                <div className='bg-neutral-700 rounded-full p-2'>
-                    <Home className="h-6 w-6 text-white hover:text-white" onClick={() => navigate('/')} />
-                </div>
-                <div className="bg-neutral-700 rounded-full w-full flex items-center gap-2 px-4 py-2 ">
-                    <Search className="h-5 w-5 text-white" />
-                    <input
-                        type="text"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        className="border-none outline-none text-white w-full"
-                        placeholder="What do you want to listen to?"
-                    />
-                    <Globe className="h-5 w-5 text-white" onClick={handleSearch} />
-                </div>
+      <div className="flex-1 flex justify-center items-center gap-2 min-w-0">
+        <Link
+          to="/"
+          aria-label="Home"
+          className={`shrink-0 w-11 h-11 rounded-full flex items-center justify-center bg-neutral-800 hover:bg-neutral-700 outline-none focus-visible:ring-2 focus-visible:ring-white ${atHome ? "text-white" : "text-neutral-400"}`}
+        >
+          <Home className="w-5 h-5" />
+        </Link>
 
-            </div>
-            {userDoc ? (
-                <div className='hidden md:flex justify-center items-center gap-4'>
-                    <span className="text-white">Hey, {userDoc?.user?.name}</span>
+        <form role="search" onSubmit={submit} className="relative w-full max-w-[480px]">
+          <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-400" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => !query && location.pathname !== "/search" && navigate("/search")}
+            enterKeyHint="search"
+            aria-label="Search songs and playlists"
+            placeholder="Search songs, artists, playlists"
+            className="w-full h-11 rounded-full bg-neutral-800 hover:bg-neutral-700 focus:bg-neutral-700 pl-12 pr-11 text-white placeholder:text-neutral-400 outline-none focus-visible:ring-2 focus-visible:ring-white [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </form>
+      </div>
 
-                    <button onClick={handleLogout}
-                        className="bg-white text-black rounded-full cursor-pointer px-4 py-1 font-semibold text-sm">Logout</button>
-
-                </div>
-            ) : (
-                < div className='hidden md:flex gap-4 justify-center items-center' >
-                    <button className="bg-white text-black rounded-full px-4 py-1 font-semibold text-sm">
-                        <Link to='/login'>Login</Link>
-                    </button>
-                </div >
-            )}
-
-        </div >
-    );
-}
+      <div className="shrink-0 flex items-center gap-2">
+        {user ? (
+          <AccountMenu />
+        ) : authStatus === "loading" || authStatus === "idle" ? (
+          <span className="w-10 h-10 rounded-full bg-neutral-800 animate-pulse" />
+        ) : (
+          <>
+            <Link to="/register" className="hidden sm:block px-3 py-2 text-sm font-semibold text-neutral-300 hover:text-white">
+              Sign up
+            </Link>
+            <Link to="/login" className="px-5 py-2.5 rounded-full bg-white text-black text-sm font-semibold hover:scale-105 transition">
+              Log in
+            </Link>
+          </>
+        )}
+      </div>
+    </header>
+  );
+};
 
 export default Navbar;

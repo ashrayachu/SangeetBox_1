@@ -41,15 +41,5 @@ passport.use(new GoogleStrategy({
     }
 }));
 
-passport.serializeUser((user, done) => {
-    done(null, user.id);
-});
-
-passport.deserializeUser(async (id, done) => {
-    try {
-        const user = await User.findById(id);
-        done(null, user);
-    } catch (err) {
-        done(err, null);
-    }
-});
+// No serializeUser/deserializeUser: Google sign-in runs with session: false and
+// the login session is created in authController.googleCallback.

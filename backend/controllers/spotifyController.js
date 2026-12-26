@@ -1,9 +1,14 @@
 const axios = require("axios");
+const cache = require("../services/cacheService");
 require("dotenv").config();
 
+// Results are cached in Redis for a few hours: repeat searches (and the home
+// page's suggestions, which search by artist) don't use RapidAPI again.
+const SEARCH_TTL = 6 * 60 * 60;
+const searchKey = (query) => `search:${query.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 100)}`;
+
 const searchTracks = async (req, res) => {
-  const { query } = req.query;
-  console.log("query", query);
+  const query = typeof req.query.query === "string" ? req.query.query.trim() : "";
 
   if (!query) {
     return res.status(400).json({ error: "Missing search query" });
@@ -14,6 +19,9 @@ const searchTracks = async (req, res) => {
   }
 
   try {
+    const cached = await cache.get(searchKey(query));
+    if (cached) return res.json(cached);
+
     const response = await axios.get("https://spotify81.p.rapidapi.com/search", {
       params: {
         q: query,
@@ -65,10 +73,12 @@ const searchTracks = async (req, res) => {
         };
       });
 
-    res.json({
+    const result = {
       tracks: { items: tracks },
       playlists: { items: playlists },
-    });
+    };
+    if (tracks.length || playlists.length) await cache.set(searchKey(query), result, SEARCH_TTL);
+    res.json(result);
   } catch (error) {
     const status = error.response?.status;
     const details = error.response?.data || error.message;

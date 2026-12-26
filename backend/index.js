@@ -3,7 +3,6 @@ dns.setServers(["1.1.1.1", "8.8.8.8"]);
 
 const express = require("express");
 const cors = require("cors");
-const session = require('express-session');
 const cookieParser = require('cookie-parser');
 const passport = require('passport')
 const connectDB = require("./config/db");
@@ -19,6 +18,7 @@ const dashboardRoutes = require("./routes/dashboardRoutes");
 const lyricsRoutes = require("./routes/lyricsRoutes");
 const userPlaylistRoutes = require("./routes/userPlaylistRoutes");
 const stemsRoutes = require("./routes/stemsRoutes");
+const playbackRoutes = require("./routes/playbackRoutes");
 
 
 
@@ -35,22 +35,9 @@ app.use(cors({
 
 app.use(cookieParser());
 
-app.use(session({
-    secret: process.env.SESSION_SECRET, // ✅ Strong secret key from env
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production', // ✅ Only secure in production
-        sameSite: process.env.NODE_ENV === 'production' ? 'None' : 'Lax',
-        maxAge: 24 * 60 * 60 * 1000 // ✅ 1 day
-    },
-    proxy: process.env.NODE_ENV === 'production', // ✅ Required if using proxies like Netlify/Vercel
-}));
-
-
+// Login sessions live in Redis (services/sessionService.js); Passport is only
+// used to check the Google sign-in response.
 app.use(passport.initialize());
-app.use(passport.session());
 
 
 
@@ -69,6 +56,7 @@ app.use("/api", dashboardRoutes);
 app.use("/api", lyricsRoutes);
 app.use("/api", userPlaylistRoutes);
 app.use("/api", stemsRoutes);
+app.use("/api", playbackRoutes);
 app.use("/auth", userAuthRoutes);
 
 

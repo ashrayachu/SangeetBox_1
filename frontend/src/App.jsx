@@ -20,6 +20,8 @@ import Hindi from "./pages/Hindi";
 import Kpop from "./pages/Kpop";
 import English from "./pages/English";
 import MyPlaylist from "./pages/MyPlaylist";
+import Recent from "./pages/Recent";
+import Account from "./pages/Account";
 
 
 
@@ -40,7 +42,10 @@ function App() {
     <Route path="/login" element={<Login />} />
     <Route element={<MainLayout />}>
       <Route path="/" element={<Home />} />
+      <Route path="/search" element={<Search />} />
       <Route path="/search/:query" element={<Search />} />
+      <Route path="/recent" element={<Recent />} />
+      <Route path="/account" element={<Account />} />
       <Route path="/playlist/:playlistId" element={<Playlist />} />
       <Route path="/my-playlist/:playlistId" element={<MyPlaylist />} />
       <Route path="/tracks" element={<AllTracks />} />

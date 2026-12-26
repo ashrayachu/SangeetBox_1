@@ -28,7 +28,7 @@ const queryClient = new QueryClient({
   },
 });
 
-// Keep Redux in step when a background token refresh renews or ends the session.
+// Keep Redux in step when an API call finds the session gone.
 onSessionChange((user) => {
   store.dispatch(sessionChanged(user));
   if (!user) queryClient.removeQueries({ queryKey: ['playlists'] });

@@ -1,86 +1,72 @@
-﻿import React, { useEffect, useState } from "react";
-import { View, Text, FlatList, Image, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
+import React, { useEffect, useMemo } from "react";
+import { ActivityIndicator, FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import client from "../api/client";
-import { usePlayer } from "../context/PlayerContext";
+import { Ionicons } from "@expo/vector-icons";
 import MiniPlayer from "../components/MiniPlayer";
+import SongRow from "../components/SongRow";
+import ListFooter from "../components/ListFooter";
+import { usePlayer } from "../context/PlayerContext";
+import { flattenPages, playlistItemToQueueItem, usePlaylistTracks } from "../hooks/useBrowse";
+import { colors, fonts } from "../theme";
 
+// A Spotify playlist's songs, 50 at a time as you scroll.
 export default function PlaylistScreen({ route, navigation }) {
   const { playlistId, name, image } = route.params || {};
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const { playTrack } = usePlayer();
+  const { playTrack, syncQueue, currentSong, pendingTrack } = usePlayer();
+  const activeId = pendingTrack?.songId || currentSong?.songId;
+  const query = usePlaylistTracks(playlistId);
+  const songs = useMemo(
+    () =>
+      flattenPages(query.data, (item) => playlistItemToQueueItem(item).songId)
+        .map((item) => playlistItemToQueueItem(item, image))
+        .filter((s) => s.songId),
+    [query.data, image]
+  );
+  const total = query.data?.pages?.[0]?.total;
+  const source = `playlist:${playlistId}`;
 
+  // Songs loaded by scrolling join the queue if it came from this playlist.
   useEffect(() => {
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await client.get("/api/playlist", { params: { playlistId } });
-        const payload = res.data?.data;
-        // spotify81 playlist_tracks shape can vary; handle common cases
-        const list = Array.isArray(payload?.items) ? payload.items : Array.isArray(payload) ? payload : [];
-        setItems(list);
-      } catch (e) {
-        setError(e?.response?.data?.message || e?.message || "Failed to load playlist");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [playlistId]);
+    if (songs.length) syncQueue(source, songs);
+  }, [songs, source, syncQueue]);
 
-  const toTrack = (item) => {
-    // handle shapes: { track: {...} } or direct track-like object
-    const t = item?.track || item?.data || item;
-    const id = t?.id || t?.track?.id;
-    const songUrl = t?.external_urls?.spotify || (id ? `https://open.spotify.com/track/${id}` : null);
-    const title = t?.name || t?.track?.name || "Unknown";
-    const img = t?.album?.images?.[0]?.url || t?.albumOfTrack?.coverArt?.sources?.[0]?.url || image;
-    const artist = t?.artists?.[0]?.name || t?.artists?.items?.[0]?.profile?.name || "";
-    return { songId: id, songUrl, title, image: img, artist };
-  };
+  const play = (index) => playTrack({ ...songs[index], preview: songs[index], queueItems: songs, index, source });
 
-  const onPlay = (item, index) => {
-    const queueItems = items.map(toTrack).filter((t) => t.songId && t.songUrl);
-    const t = toTrack(item);
-    if (!t.songId || !t.songUrl) return;
-    const actualIndex = queueItems.findIndex((q) => q.songId === t.songId);
-    playTrack({ songId: t.songId, songUrl: t.songUrl, queueItems, index: actualIndex >= 0 ? actualIndex : index });
-  };
-
-  const renderItem = ({ item, index }) => {
-    const t = toTrack(item);
-    return (
-      <TouchableOpacity style={styles.row} onPress={() => onPlay(item, index)}>
-        {t.image ? <Image source={{ uri: t.image }} style={styles.art} /> : <View style={[styles.art, styles.artPlaceholder]} />}
-        <View style={styles.meta}>
-          <Text style={styles.title} numberOfLines={1}>{t.title}</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>{t.artist}</Text>
-        </View>
+  const header = (
+    <View style={styles.header}>
+      {image ? <Image source={{ uri: image }} style={styles.headerArt} /> : <View style={styles.headerArt} />}
+      <View style={styles.headerMeta}>
+        <Text style={styles.name} numberOfLines={2}>{name || "Playlist"}</Text>
+        <Text style={styles.count}>{Number.isFinite(total) ? `${total} songs` : songs.length ? `${songs.length} songs` : ""}</Text>
+      </View>
+      <TouchableOpacity style={[styles.play, !songs.length && { opacity: 0.4 }]} onPress={() => songs.length && play(0)} disabled={!songs.length} accessibilityLabel="Play">
+        <Ionicons name="play" size={26} color="#000" style={{ marginLeft: 3 }} />
       </TouchableOpacity>
-    );
-  };
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
-      <View style={styles.header}>
-        {image ? <Image source={{ uri: image }} style={styles.headerArt} /> : <View style={[styles.headerArt, styles.artPlaceholder]} />}
-        <View style={{ flex: 1, marginLeft: 12 }}>
-          <Text style={styles.playlistName} numberOfLines={2}>{name || "Playlist"}</Text>
-          <Text style={styles.count}>{items.length} items</Text>
-        </View>
-      </View>
-
-      {loading ? <ActivityIndicator color="#1db954" style={{ marginTop: 20 }} /> : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-
       <FlatList
-        data={items}
-        keyExtractor={(_, idx) => `pl-${idx}`}
-        renderItem={renderItem}
-        contentContainerStyle={{ paddingBottom: 110 }}
-        ListEmptyComponent={!loading ? <Text style={styles.empty}>No tracks found.</Text> : null}
+        data={songs}
+        keyExtractor={(item) => item.songId}
+        ListHeaderComponent={header}
+        renderItem={({ item, index }) => <SongRow item={item} index={index} active={item.songId === activeId} onPress={() => play(index)} />}
+        onEndReached={() => query.hasNextPage && !query.isFetchingNextPage && query.fetchNextPage()}
+        onEndReachedThreshold={0.6}
+        ListFooterComponent={<ListFooter query={query} />}
+        contentContainerStyle={{ paddingBottom: 130 }}
+        ListEmptyComponent={
+          query.isPending ? (
+            <ActivityIndicator color={colors.marigold} style={{ marginTop: 30 }} />
+          ) : query.isError ? (
+            <TouchableOpacity onPress={() => query.refetch()} style={{ alignItems: "center", marginTop: 30 }}>
+              <Text style={styles.muted}>Couldn't load this playlist. Tap to try again.</Text>
+            </TouchableOpacity>
+          ) : (
+            <Text style={[styles.muted, { textAlign: "center", marginTop: 30 }]}>This playlist has no songs.</Text>
+          )
+        }
       />
       <MiniPlayer navigation={navigation} />
     </SafeAreaView>
@@ -88,17 +74,12 @@ export default function PlaylistScreen({ route, navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#0b0b0b", paddingHorizontal: 16 },
-  header: { flexDirection: "row", alignItems: "center", marginVertical: 16 },
-  headerArt: { width: 90, height: 90, borderRadius: 8, backgroundColor: "#333" },
-  playlistName: { color: "#fff", fontSize: 22, fontWeight: "700" },
-  count: { color: "#aaa", marginTop: 6 },
-  row: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
-  art: { width: 52, height: 52, borderRadius: 6, backgroundColor: "#333" },
-  artPlaceholder: { backgroundColor: "#333" },
-  meta: { flex: 1, marginLeft: 12 },
-  title: { color: "#fff", fontSize: 15, fontWeight: "500" },
-  subtitle: { color: "#aaa", fontSize: 13, marginTop: 2 },
-  error: { color: "#ff6b6b", marginTop: 10 },
-  empty: { color: "#777", textAlign: "center", marginTop: 40 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  header: { flexDirection: "row", alignItems: "center", padding: 16, gap: 14 },
+  headerArt: { width: 96, height: 96, borderRadius: 10, backgroundColor: "#262626" },
+  headerMeta: { flex: 1 },
+  name: { color: colors.text, fontFamily: fonts.display, fontSize: 24, lineHeight: 32 },
+  count: { color: colors.muted, marginTop: 4 },
+  play: { width: 54, height: 54, borderRadius: 27, backgroundColor: colors.marigold, alignItems: "center", justifyContent: "center" },
+  muted: { color: colors.muted },
 });

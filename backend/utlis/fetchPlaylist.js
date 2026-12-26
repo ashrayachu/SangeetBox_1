@@ -1,20 +1,18 @@
 
 const https = require("https");
 
-const fetchPlaylist = (playlistId) => {
-    
+// One page of a Spotify playlist's tracks (RapidAPI): { items, total, offset, limit, next }.
+const fetchPlaylist = (playlistId, { offset = 0, limit = 100 } = {}) => {
+
     return new Promise((resolve, reject) => {
         if (!process.env.RAPIDAPI_KEY) {
             return reject(new Error("Missing RAPIDAPI_KEY in environment variables"));
         }
         const cleanPlaylistId = playlistId.trim();
-        console.log(cleanPlaylistId)
-
-
         const params = new URLSearchParams({
-            id:cleanPlaylistId,
-            offset: 0,
-            limit: 100
+            id: cleanPlaylistId,
+            offset,
+            limit
         }).toString();
 
         const options = {
@@ -38,9 +36,9 @@ const fetchPlaylist = (playlistId) => {
                     const rawData = Buffer.concat(chunks).toString();
                     const body = JSON.parse(rawData);
               
-                    if (!body) {
-                        return reject(new Error(body.message || "Failed to fetch playlist data"));    
-                    } 
+                    if (!body || !Array.isArray(body.items)) {
+                        return reject(new Error(body?.message || "Failed to fetch playlist data"));
+                    }
                     resolve(body);
                 } catch (err) {
                     reject(new Error("Error parsing API response"));

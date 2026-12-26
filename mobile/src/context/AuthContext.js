@@ -1,8 +1,15 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import client, { clearSession, getRefreshToken, refreshSession, setSessionExpiredHandler, storeSession } from "../api/client";
+import client, { clearSession, getLegacyRefreshToken, loadSession, setSessionExpiredHandler, storeSession } from "../api/client";
 
 const AuthContext = createContext(null);
+
+// Run before logging out (e.g. the player tells the user's other devices it stopped).
+const beforeLogout = new Set();
+export function onBeforeLogout(fn) {
+  beforeLogout.add(fn);
+  return () => beforeLogout.delete(fn);
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null); // { id, name, email, image, role }
@@ -16,13 +23,18 @@ export function AuthProvider({ children }) {
     });
     (async () => {
       try {
-        // Restore the session with the stored refresh token.
-        if (await getRefreshToken()) {
-          const data = await refreshSession();
-          setUser(data?.user || null);
+        // Restore the stored session. A login from before sessions (old refresh
+        // token) is turned into a session by the same call.
+        const token = await loadSession();
+        const refreshToken = token ? null : await getLegacyRefreshToken();
+        if (token || refreshToken) {
+          const res = await client.post("/auth/session", refreshToken ? { refreshToken } : {});
+          if (res.data?.token) await storeSession(res.data);
+          setUser(res.data?.user || null);
         }
       } catch (e) {
-        // 401 already cleared the session; offline just means "log in again later"
+        // A rejected session is cleared; offline just means "log in again later".
+        if (e?.response?.status === 401) await clearSession();
         setUser(null);
       } finally {
         setLoading(false);
@@ -45,9 +57,9 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    await Promise.all([...beforeLogout].map((fn) => Promise.resolve(fn()).catch(() => {})));
     try {
-      const refreshToken = await getRefreshToken();
-      await client.post("/auth/logout", { refreshToken }); // revokes it on the server
+      await client.post("/auth/logout"); // ends the session on the server
     } catch (e) {
       // ignore; local logout still clears the session
     }

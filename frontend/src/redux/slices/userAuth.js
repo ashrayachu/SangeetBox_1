@@ -1,35 +1,34 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { toast } from "react-toastify";
-import client, { refreshSession, setAccessToken } from "../../api/client";
+import client, { restoreSession } from "../../api/client";
 
 const errorMessage = (error, fallback) =>
   error.response?.data?.message || error.response?.data?.error || fallback;
 
-// Restore the session on page load (uses the httpOnly refresh cookie, so this
+// Restore the session on page load (uses the httpOnly session cookie, so this
 // works after both password and Google sign-in). Name kept for existing callers.
 export const googleAuth = createAsyncThunk("auth/restore", async (_, { rejectWithValue }) => {
   try {
-    const data = await refreshSession();
+    const data = await restoreSession();
     return { user: data.user };
   } catch {
     return rejectWithValue(null); // simply not logged in
   }
 });
 
-export const logout = createAsyncThunk("auth/logout", async () => {
+export const logout = createAsyncThunk("auth/logout", async (_, { extra }) => {
+  await extra?.releasePlayback?.(); // other devices then show the song as paused, not playing here
   try {
     await client.post("/auth/logout");
   } catch {
     // even if the server can't be reached, forget the session locally
   }
-  setAccessToken(null);
   return null;
 });
 
 export const register = createAsyncThunk("auth/register", async (formData, { rejectWithValue }) => {
   try {
     const { data } = await client.post("/auth/register", formData);
-    setAccessToken(data.accessToken);
     toast.success("Registration successful!");
     return { user: data.user };
   } catch (error) {
@@ -43,7 +42,6 @@ export const register = createAsyncThunk("auth/register", async (formData, { rej
 export const login = createAsyncThunk("auth/login", async ({ email, password }, { rejectWithValue }) => {
   try {
     const { data } = await client.post("/auth/login", { email, password });
-    setAccessToken(data.accessToken);
     toast.success("Login successful!");
     return { user: data.user };
   } catch (error) {
@@ -61,7 +59,7 @@ const auth = createSlice({
     error: null,
   },
   reducers: {
-    // Called when a background token refresh finds the session gone (or renewed).
+    // Called when an API call finds the session gone.
     sessionChanged: (state, action) => {
       state.userDoc = action.payload ? { user: action.payload } : null;
     },
@@ -93,7 +91,7 @@ const auth = createSlice({
       .addCase(login.fulfilled, signedIn)
       .addCase(login.rejected, failed)
       .addCase(logout.fulfilled, (state) => {
-        state.status = "idle";
+        state.status = "signedOut"; // not "idle": that means the first check hasn't finished
         state.userDoc = null;
       });
   },
